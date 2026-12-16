@@ -3,6 +3,7 @@
 #
 # This file is part of oddbit/workflows.
 # Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+#
 # Puts Claude's triage verdict on the issue. Claude only writes two files; the labels and the
 # comment are set here, so they do not depend on Claude.
 #

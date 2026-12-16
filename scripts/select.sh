@@ -3,6 +3,7 @@
 #
 # This file is part of oddbit/workflows.
 # Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+#
 # What the agent queue does next. Reads only; the workflow acts on the answer.
 #
 # Prints key=value lines (the workflow appends them to $GITHUB_OUTPUT):

@@ -3,6 +3,7 @@
 #
 # This file is part of oddbit/workflows.
 # Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+#
 # Did a failed Claude run stop because the subscription's usage limit was reached?
 #
 #   usage-limit.sh <execution_file>     exit 0: yes, exit 1: no (or cannot tell)
