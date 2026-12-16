@@ -17,8 +17,8 @@ If you publish a fork, modified copy, or derivative work, you should:
 
 Acceptable referential use includes factual statements such as:
 
-- "Forked from `oddbit/workflows`"
-- "Derived from the `oddbit/workflows` project maintained by [Oddbit](https://oddbit.id)"
+- "Forked from `oddbit/actions`"
+- "Derived from the `oddbit/actions` project maintained by [Oddbit](https://oddbit.id)"
 
 If you want to use the project name, company name, logo, or other branding for
 promotion or redistribution beyond nominative reference, obtain prior written

@@ -1,4 +1,4 @@
-# Oddbit workflows
+# Oddbit actions
 
 Shared GitHub Actions workflows for Oddbit's projects. Today: the Claude agent that triages
 issues, builds accepted ones, answers feedback on its pull requests and reviews pull requests.
@@ -92,23 +92,18 @@ The project's prompt wins where it and a skill disagree.
 
 ## Versions
 
-Callers use `@v1`. The tag `v1` moves with every compatible change:
-
-```sh
-git tag -f v1 && git push -f origin v1
-```
-
-The workflows use their own scripts as `oddbit/workflows/scripts@v1`, so a change to a script
-reaches the projects when the tag moves. A change that breaks callers gets `v2`.
+Callers use `@main`, and so do the workflows for their own scripts
+(`oddbit/actions/scripts@main`). A change pushed to `main` is live in every project at its next
+run, so test a risky change on a branch first: point one project's caller at the branch.
 
 This repository is private. Settings, Actions, General, Access is set to "Accessible from
 repositories in the oddbit organization".
 
 ## Attribution
 
-`oddbit/workflows` is developed and maintained by **[Oddbit](https://oddbit.id)**.
+`oddbit/actions` is developed and maintained by **[Oddbit](https://oddbit.id)**.
 
-- Source repository: [github.com/oddbit/workflows](https://github.com/oddbit/workflows)
+- Source repository: [github.com/oddbit/actions](https://github.com/oddbit/actions)
 - License: [Apache License 2.0](LICENSE)
 - Attribution notices: [NOTICE](NOTICE)
 - Name and logo usage: [Trademark Policy](TRADEMARK_POLICY.md)

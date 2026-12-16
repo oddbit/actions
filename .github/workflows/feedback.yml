@@ -1,6 +1,6 @@
 # Copyright (c) Oddbit (https://oddbit.id)
 #
-# This file is part of oddbit/workflows.
+# This file is part of oddbit/actions.
 # Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
 
 name: Agent feedback
@@ -218,7 +218,7 @@ jobs:
       # `design` if there is one. Nothing in this step fails the run.
       - id: scripts
         if: steps.gate.outputs.run == 'true'
-        uses: oddbit/workflows/scripts@v1
+        uses: oddbit/actions/scripts@main
       - name: Save the screenshots and the design export
         if: steps.gate.outputs.run == 'true'
         env:

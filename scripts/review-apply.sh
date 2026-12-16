@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Copyright (c) Oddbit (https://oddbit.id)
 #
-# This file is part of oddbit/workflows.
+# This file is part of oddbit/actions.
 # Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
 #
 # Posts Claude's review on the pull request. Claude only writes the file; the comment is

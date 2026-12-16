@@ -1,6 +1,6 @@
 # Copyright (c) Oddbit (https://oddbit.id)
 #
-# This file is part of oddbit/workflows.
+# This file is part of oddbit/actions.
 # Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
 
 name: Agent review
@@ -119,7 +119,7 @@ jobs:
           echo ".agent-tmp/" >> .git/info/exclude
 
       - id: scripts
-        uses: oddbit/workflows/scripts@v1
+        uses: oddbit/actions/scripts@main
 
       # The screenshots and attached files (a design export as ZIP or HTML) on the pull request
       # and on the issues it closes, and the assets of the release `design` if there is one,

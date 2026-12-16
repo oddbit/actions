@@ -1,6 +1,6 @@
 # Copyright (c) Oddbit (https://oddbit.id)
 #
-# This file is part of oddbit/workflows.
+# This file is part of oddbit/actions.
 # Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
 
 name: Agent queue
@@ -74,7 +74,7 @@ jobs:
       assignee: ${{ steps.select.outputs.assignee }}
     steps:
       - id: scripts
-        uses: oddbit/workflows/scripts@v1
+        uses: oddbit/actions/scripts@main
 
       - name: Decide what to do
         id: select
@@ -177,7 +177,7 @@ jobs:
         uses: ./.agent-tmp/setup
 
       - id: scripts
-        uses: oddbit/workflows/scripts@v1
+        uses: oddbit/actions/scripts@main
 
       # Claude cannot open an attachment, so the issue's screenshots and attached files (a
       # design export as ZIP or HTML) are saved for it, with the assets of the release

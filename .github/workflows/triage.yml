@@ -1,6 +1,6 @@
 # Copyright (c) Oddbit (https://oddbit.id)
 #
-# This file is part of oddbit/workflows.
+# This file is part of oddbit/actions.
 # Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
 
 name: Agent triage
@@ -71,7 +71,7 @@ jobs:
       issues: ${{ steps.plan.outputs.issues }}
     steps:
       - id: scripts
-        uses: oddbit/workflows/scripts@v1
+        uses: oddbit/actions/scripts@main
 
       - name: Decide which issues to triage
         id: plan
@@ -147,7 +147,7 @@ jobs:
       - uses: actions/checkout@v7
 
       - id: scripts
-        uses: oddbit/workflows/scripts@v1
+        uses: oddbit/actions/scripts@main
 
       - name: Who to ask, and the issue's screenshots
         id: prepare
