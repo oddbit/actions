@@ -1,3 +1,8 @@
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/workflows.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+
 name: Agent done
 
 # Takes `in-progress` off an issue when it closes, so a merged pull request does not leave

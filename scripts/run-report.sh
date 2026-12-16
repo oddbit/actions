@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/workflows.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
 # Says what a Claude run did that its log does not show: how many turns it took, which skills
 # it used, and which commands it wanted to run and was refused. Written to the run's summary.
 #

@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/workflows.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
 # Which issues a triage run looks at. Reads only; the workflow acts on the answer.
 #
 # Prints key=value lines (the workflow appends them to $GITHUB_OUTPUT):

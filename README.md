@@ -103,3 +103,15 @@ reaches the projects when the tag moves. A change that breaks callers gets `v2`.
 
 This repository is private. Settings, Actions, General, Access is set to "Accessible from
 repositories in the oddbit organization".
+
+## Attribution
+
+`oddbit/workflows` is developed and maintained by **[Oddbit](https://oddbit.id)**.
+
+- Source repository: [github.com/oddbit/workflows](https://github.com/oddbit/workflows)
+- License: [Apache License 2.0](LICENSE)
+- Attribution notices: [NOTICE](NOTICE)
+- Name and logo usage: [Trademark Policy](TRADEMARK_POLICY.md)
+
+If you fork or reuse these workflows, keep the `LICENSE` and `NOTICE` files and the copyright
+line at the top of each file, and say that your version is derived from this one.

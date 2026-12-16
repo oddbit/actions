@@ -1,3 +1,8 @@
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/workflows.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+
 name: Agent scripts
 description: >-
   Makes the scripts of this folder available to a job. A reusable workflow runs in the

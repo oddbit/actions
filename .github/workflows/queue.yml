@@ -1,3 +1,8 @@
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/workflows.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+
 name: Agent queue
 
 # Picks the next accepted issue and has Claude implement it in a pull request, one at a time, at

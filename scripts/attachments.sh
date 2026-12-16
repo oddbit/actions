@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/workflows.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
 # Saves what people attached to issues and pull requests, so Claude can look at it: Claude
 # cannot open an attachment itself.
 #
