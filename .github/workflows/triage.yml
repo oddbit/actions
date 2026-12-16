@@ -1,0 +1,250 @@
+name: Agent triage
+
+# Claude reads an issue before anyone accepts it and says whether an agent could build it as
+# written: which business decisions are open, what is missing technically, which screenshots
+# it needs. It keeps doing that as the issue changes, until the issue is `ready`.
+#
+#   Triggers   an issue is opened, edited or reopened, a person comments on it, it gets
+#              `accepted`, a daily sweep, or a person from the Actions tab.
+#   Verdict    one of the labels ready / needs-decision / needs-info, and one triage comment
+#              that replaces the previous one.
+#   The gate   the agent queue only starts an issue that is both `accepted` and `ready`.
+#
+# Claude reads and writes two files, nothing else. The labels and the comment are set in
+# plain shell (scripts/triage-apply.sh). Which issues a run looks at is decided in plain
+# shell too (scripts/triage-plan.sh), before Claude runs, so a run with nothing to do
+# costs no Claude usage.
+#
+# The job condition cannot read `env`, so the checks on who acted are written out in it.
+
+# Called by a project's agent-triage.yml, which holds the triggers. Its workflow_dispatch
+# inputs `issue` and `sweep` are read from the event, so the caller passes nothing on.
+#
+# The project keeps .github/agent/triage-prompt.md. The scripts are this repository's.
+
+on:
+  workflow_call:
+    inputs:
+      default-assignee:
+        description: Who is asked when an issue has no author or assignee that is a person
+        type: string
+        default: DennisAlund
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash # with pipefail, so a failing script is not hidden behind `tee`
+
+env:
+  REPO: ${{ github.repository }}
+  DEFAULT_ASSIGNEE: ${{ inputs.default-assignee }}
+
+jobs:
+  plan:
+    name: Plan
+    # Events by bots start nothing: the queue's own comments, and this workflow's labels.
+    if: >-
+      github.event_name == 'schedule'
+      || github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'issues' && github.event.sender.type != 'Bot'
+        && (github.event.action == 'opened' || github.event.action == 'reopened'
+          || (github.event.action == 'edited'
+            && (github.event.changes.title || github.event.changes.body))
+          || (github.event.action == 'labeled' && github.event.label.name == 'accepted')))
+      || (github.event_name == 'issue_comment'
+        && !github.event.issue.pull_request
+        && github.event.issue.state == 'open'
+        && github.event.comment.user.type != 'Bot')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # the hold note and the nudges
+      pull-requests: read # whether an open PR already closes the issue
+    outputs:
+      issues: ${{ steps.plan.outputs.issues }}
+    steps:
+      - id: scripts
+        uses: oddbit/workflows/scripts@v1
+
+      - name: Decide which issues to triage
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          ACTION: ${{ github.event.action }}
+          ISSUE: ${{ github.event.inputs.issue || github.event.issue.number }}
+          SWEEP: ${{ github.event.inputs.sweep || 'untriaged' }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+          NUDGE_DAYS: ${{ vars.TRIAGE_NUDGE_DAYS || '7' }}
+        run: |
+          bash "$SCRIPTS/triage-plan.sh" | tee -a "$GITHUB_OUTPUT"
+          {
+            echo "### Agent triage"
+            echo '```'
+            cat "$GITHUB_OUTPUT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # `accepted` landed on an issue whose questions are open. Nothing new to judge, so
+      # Claude is not started: say why the queue will not take it yet.
+      - name: Say why an accepted issue is held
+        if: steps.plan.outputs.held != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ steps.plan.outputs.held }}
+        run: |
+          gh issue comment "$ISSUE" --repo "$REPO" --body "\`accepted\` is set, but this issue still has open questions (see the triage comment above), so the agent does not start on it yet. Answer them in a comment or edit the issue: triage runs again by itself, and once the issue is \`ready\` the agent queue picks it up."
+
+      # Questions nobody answered for TRIAGE_NUDGE_DAYS. A nudge counts as activity, so an
+      # issue gets one at most that often. `blocked` silences it.
+      - name: Nudge issues that wait for answers
+        if: steps.plan.outputs.nudge != '[]' && steps.plan.outputs.nudge != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUDGE: ${{ steps.plan.outputs.nudge }}
+          NUDGE_DAYS: ${{ vars.TRIAGE_NUDGE_DAYS || '7' }}
+        run: |
+          for issue in $(jq -r '.[]' <<<"$NUDGE"); do
+            url=$(gh api "repos/$REPO/issues/$issue/comments" --paginate \
+              --jq '[.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- agent-triage -->")))] | last | .html_url // empty')
+            # Labeled by hand and never triaged: there are no questions of ours to point at.
+            [[ -n "$url" ]] || continue
+            gh issue comment "$issue" --repo "$REPO" --body "Still waiting: the questions in the [triage comment]($url) have had no answer for $NUDGE_DAYS days, and the agent cannot start on this issue until they do. If it waits for something else, label it \`blocked\` and these reminders stop."
+          done
+
+  triage:
+    name: "Triage #${{ matrix.issue }}"
+    needs: plan
+    if: needs.plan.outputs.issues != '[]' && needs.plan.outputs.issues != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 2 # a sweep works through the issues two at a time
+      matrix:
+        issue: ${{ fromJSON(needs.plan.outputs.issues) }}
+    # One triage per issue at a time. GitHub keeps one waiting run per group and drops older
+    # waiting ones, which is fine: a run reads the whole issue, not only what started it.
+    concurrency:
+      group: agent-triage-${{ matrix.issue }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      issues: write # labels and the triage comment
+      pull-requests: read
+      actions: write # start the agent queue when an accepted issue became ready
+      id-token: write # the action trades it for the Claude app's token
+    env:
+      ISSUE: ${{ matrix.issue }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: scripts
+        uses: oddbit/workflows/scripts@v1
+
+      - name: Who to ask, and the issue's screenshots
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: |
+          mkdir -p .agent-tmp
+          echo ".agent-tmp/" >> .git/info/exclude
+
+          # Questions go to the issue's author and assignees. Bots are left out, and an
+          # issue nobody owns goes to the default assignee.
+          ask=$(gh api "repos/$REPO/issues/$ISSUE" \
+            --jq '[.user, .assignees[]] | map(select(.type == "User") | "@" + .login) | unique | join(" ")')
+          echo "ask=${ask:-@$DEFAULT_ASSIGNEE}" >> "$GITHUB_OUTPUT"
+
+          # Claude cannot run the app, so the screenshots are how it sees the problem.
+          images=$(bash "$SCRIPTS/triage-images.sh" "$ISSUE" .agent-tmp/images || echo 0)
+          echo "images=$images" >> "$GITHUB_OUTPUT"
+
+      - name: Load the prompt
+        id: files
+        run: |
+          {
+            echo "prompt<<AGENT_PROMPT_EOF"
+            cat .github/agent/triage-prompt.md
+            echo "AGENT_PROMPT_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Claude triages the issue
+        id: claude
+        continue-on-error: true # the next step decides what a failure means
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # The action lets no bot start a run unless it is named here.
+          allowed_bots: "github-actions[bot]"
+          # The superpowers skills. The prompt says which of them this run uses.
+          # --add-dir below lets Claude read a skill's own files (a template, a checklist),
+          # which are outside the workspace.
+          plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"
+          plugins: "superpowers@claude-plugins-official"
+          prompt: |
+            REPOSITORY: ${{ github.repository }}
+            ISSUE: #${{ matrix.issue }}
+            ASK: ${{ steps.prepare.outputs.ask }}
+            SCREENSHOTS SAVED: ${{ steps.prepare.outputs.images }} in .agent-tmp/images/
+
+            SKILLS: the superpowers plugin is installed. Nobody reads or answers during this run,
+            so never ask a question and wait, and never start a skill's interactive steps. Its
+            start-of-session text says to invoke every skill that might apply: in this run
+            that does not hold. Use these, with the Skill tool, and no others:
+            - superpowers:brainstorming, for one thing only: how it finds what a request leaves
+              open ("First: What Do You Actually Know?" and "Look Before You Ask"). Read the
+              issue and the code it touches that way. Every question the skill would ask a
+              person goes into the triage comment instead, as described below. Do not lay
+              out approaches, write a design doc, or go on to writing-plans.
+            Where a skill and the instructions below disagree, the instructions below win.
+
+            ${{ steps.files.outputs.prompt }}
+          # Read-only on purpose: read the repository and GitHub, write the two files under
+          # .agent-tmp/. No push, no comment, no label. triage-apply.sh does those.
+          claude_args: |
+            --model opus
+            --max-turns 40
+            --permission-mode acceptEdits
+            --allowedTools "Skill"
+            --add-dir /home/runner/.claude/plugins
+            --allowedTools "Bash(gh issue view *),Bash(gh issue list *),Bash(gh pr view *),Bash(gh pr list *),Bash(git log *),Bash(git show *),Bash(git diff *)"
+
+      - name: What the run did
+        if: always()
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" || true
+
+      - name: Apply the verdict
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: |
+          if [[ "$CLAUDE_OUTCOME" != "success" ]]; then
+            if bash "$SCRIPTS/usage-limit.sh" "$EXECUTION_FILE"; then
+              # Usage limit: post nothing. The daily sweep takes the issue up again.
+              gh api -X POST "repos/$REPO/issues/$ISSUE/labels" -f "labels[]=triage-pending" --silent
+              echo "::notice::Usage limit reached. #$ISSUE is labeled triage-pending for the next sweep."
+              echo "Usage limit reached. #$ISSUE is labeled triage-pending for the next sweep." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::The Claude run did not finish cleanly (max turns, a timeout or an error). Nothing was changed on #$ISSUE."
+            exit 1
+          fi
+
+          result=$(bash "$SCRIPTS/triage-apply.sh")
+          echo "#$ISSUE: $(tr -s '[:space:]' ' ' < .agent-tmp/verdict)" >> "$GITHUB_STEP_SUMMARY"
+
+          # Labels set with this token start no workflow, so the queue is started here.
+          if [[ "$result" == "queue=true" ]]; then
+            gh workflow run agent-queue.yml --repo "$REPO" --ref "${DEFAULT_BRANCH:-main}"
+          fi

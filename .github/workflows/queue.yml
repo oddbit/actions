@@ -1,0 +1,347 @@
+name: Agent queue
+
+# Picks the next accepted issue and has Claude implement it in a pull request, one at a time, at
+# any hour. The decision is plain shell (scripts/select.sh) and runs before Claude does,
+# so a run with nothing to do costs no Claude usage.
+#
+#   Eligible issue  open, labeled `accepted` and `ready` (agent-triage.yml sets `ready`), not
+#                   labeled no-agent / needs-info / needs-decision / blocked / in-progress,
+#                   and no open PR that closes it.
+#   Order           earliest milestone due date, then `priority`, then oldest.
+#   Agent PR        an open PR whose author is claude[bot]. Counted by author, never by label.
+#   Throttle        the variable MAX_AGENT_PRS, and one run at a time.
+#
+# It is started by events, not by polling: agent-kick.yml dispatches it when an issue becomes
+# eligible or an agent PR closes, and a run that opened a PR dispatches the next one. The
+# schedule is only the way back after a usage limit, when no event will come.
+
+# Called by a project's agent-queue.yml on: schedule and workflow_dispatch. The caller also
+# holds the concurrency group `agent-queue`, so there is one queue run at a time and it never
+# starts two issues.
+#
+# The project keeps .github/agent/implement-prompt.md and .github/agent/setup/action.yml.
+#
+# A run that finished cleanly marks its pull request ready and asks for the review
+# (agent-review.yml). One that did not leaves a draft.
+
+on:
+  workflow_call:
+    inputs:
+      tools:
+        description: >-
+          The project's own commands Claude may run, as one --allowedTools list, for example
+          "Bash(yarn lint),Bash(yarn build)". Git and gh commands are added here.
+        type: string
+        required: true
+      settings:
+        description: Claude Code settings as JSON, for example the env a build needs
+        type: string
+        default: ""
+      default-assignee:
+        description: Who takes over when the issue has no assignee
+        type: string
+        default: DennisAlund
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash # with pipefail, so a failing script is not hidden behind `tee`
+
+env:
+  AGENT_LOGIN: "claude[bot]"
+  DEFAULT_ASSIGNEE: ${{ inputs.default-assignee }}
+
+jobs:
+  select:
+    name: Select
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write # label the chosen issue
+      pull-requests: write # take feedback-pending off the PR it hands over
+      actions: write # start the feedback workflow
+    outputs:
+      mode: ${{ steps.select.outputs.mode }}
+      issue: ${{ steps.select.outputs.issue }}
+      milestone: ${{ steps.select.outputs.milestone }}
+      assignee: ${{ steps.select.outputs.assignee }}
+    steps:
+      - id: scripts
+        uses: oddbit/workflows/scripts@v1
+
+      - name: Decide what to do
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          MAX_AGENT_PRS: ${{ vars.MAX_AGENT_PRS || '4' }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: |
+          bash "$SCRIPTS/select.sh" | tee -a "$GITHUB_OUTPUT"
+          {
+            echo "### Agent queue"
+            echo '```'
+            cat "$GITHUB_OUTPUT"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      # Feedback a usage limit postponed goes first, and then this run stops. The feedback
+      # workflow does the work, in that PR's own concurrency group.
+      - name: Hand a feedback-pending PR to the feedback workflow
+        if: steps.select.outputs.mode == 'feedback'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ steps.select.outputs.pr }}
+        run: |
+          gh api -X DELETE "repos/$REPO/issues/$PR/labels/feedback-pending" --silent || true
+          gh workflow run agent-feedback.yml --repo "$REPO" --ref "${GITHUB_REF_NAME}" -f pr="$PR"
+
+      - name: Label the issue in-progress
+        if: steps.select.outputs.mode == 'issue'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ steps.select.outputs.issue }}
+        run: gh api -X POST "repos/$REPO/issues/$ISSUE/labels" -f "labels[]=in-progress" --silent
+
+  implement:
+    name: "Implement #${{ needs.select.outputs.issue }}"
+    needs: select
+    if: needs.select.outputs.mode == 'issue'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read # Claude pushes with the Claude app's token, not this one
+      issues: write
+      pull-requests: write
+      actions: write # start the next queue run, and the review
+      id-token: write # the action trades it for the Claude app's token
+    env:
+      REPO: ${{ github.repository }}
+      ISSUE: ${{ needs.select.outputs.issue }}
+      MILESTONE: ${{ needs.select.outputs.milestone }}
+      ASSIGNEE: ${{ needs.select.outputs.assignee }}
+      BRANCH: claude/issue-${{ needs.select.outputs.issue }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          # Since checkout v6 the job token (contents: read) is kept in a separate git config
+          # file that the Claude action cannot replace, so its push was refused with 403.
+          # Leave no credentials: Claude pushes with the Claude app's token only.
+          persist-credentials: false
+
+      # A second lock on persist-credentials: false. If a checkout ever leaves the job token
+      # (contents: read) in git's config again, it shadows the Claude app's token and every
+      # push is refused with 403. No later step uses git with the job token.
+      - name: Leave no job-token credentials in git
+        run: |
+          keys=$(git config --local --name-only --get-regexp '^includeif\.gitdir:' || true)
+          while IFS= read -r key; do
+            [[ -z "$key" ]] || git config --local --unset-all "$key"
+          done <<<"$keys"
+          git config --local --unset-all 'http.https://github.com/.extraheader' || true
+
+      # Claude has no rule that switches branches, so `git push origin HEAD` can only ever
+      # reach this branch. A branch left by an interrupted run is continued, if it has commits
+      # of its own. One without (a run that stopped after its first, empty push) would only
+      # pin this run to an old main, so the run starts from the current main instead: the
+      # push is then a fast-forward of that branch.
+      - name: Check out the issue's branch
+        run: |
+          if git show-ref --verify --quiet "refs/remotes/origin/$BRANCH" \
+            && ! git merge-base --is-ancestor "origin/$BRANCH" HEAD; then
+            git switch "$BRANCH"
+          else
+            git switch -c "$BRANCH"
+          fi
+          mkdir -p .agent-tmp
+          echo ".agent-tmp/" >> .git/info/exclude
+
+      # The project's own preparation (install, whatever the tests need): its composite action
+      # .github/agent/setup/action.yml. Taken from main, like the prompt, so a branch cannot
+      # change what runs before Claude does.
+      - name: Take the project's setup from main
+        run: |
+          mkdir -p .agent-tmp/setup
+          git show "origin/main:.github/agent/setup/action.yml" > .agent-tmp/setup/action.yml
+      - name: Set the project up
+        uses: ./.agent-tmp/setup
+
+      - id: scripts
+        uses: oddbit/workflows/scripts@v1
+
+      # Claude cannot open an attachment, so the issue's screenshots and attached files (a
+      # design export as ZIP or HTML) are saved for it, with the assets of the release
+      # `design` if there is one. After the checkout, which would remove the folder. Nothing
+      # in this step fails the run.
+      - name: Save the issue's screenshots and the design export
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A person's token: GitHub gives file attachments (ZIP, HTML) to no other kind.
+          ATTACHMENTS_TOKEN: ${{ secrets.ATTACHMENTS_TOKEN }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: |
+          echo ".design/" >> .git/info/exclude
+          bash "$SCRIPTS/attachments.sh" .design "$ISSUE" || true
+
+      - name: Load the prompt from main
+        id: files
+        run: |
+          {
+            echo "prompt<<AGENT_PROMPT_EOF"
+            git show "origin/main:.github/agent/implement-prompt.md"
+            echo "AGENT_PROMPT_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Claude implements the issue
+        id: claude
+        continue-on-error: true # the next step decides what a failure means
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          additional_permissions: |
+            actions: read
+          # The action lets no bot start a run unless it is named here. A queue run that
+          # agent-kick.yml or the previous queue run dispatched has github-actions[bot] as
+          # its actor.
+          allowed_bots: "github-actions[bot]"
+          # The superpowers skills. The prompt says which of them this run uses.
+          # --add-dir below lets Claude read a skill's own files (a template, a checklist),
+          # which are outside the workspace.
+          plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"
+          plugins: "superpowers@claude-plugins-official"
+          prompt: |
+            REPOSITORY: ${{ github.repository }}
+            ISSUE: #${{ needs.select.outputs.issue }}
+            BRANCH: claude/issue-${{ needs.select.outputs.issue }}
+            TAKES OVER FROM YOU: @${{ needs.select.outputs.assignee }}
+
+            SKILLS: the superpowers plugin is installed. Nobody reads or answers during this run,
+            so never ask a question and wait, and never start a skill's interactive steps. Its
+            start-of-session text says to invoke every skill that might apply: in this run
+            that does not hold. Use these, with the Skill tool, and no others:
+            - superpowers:test-driven-development, where the project has tests for the kind of
+              code you change.
+            - superpowers:systematic-debugging, when a test, the build or a check fails.
+            - superpowers:verification-before-completion, before you open the pull request
+              and before you say in it that something works.
+            Not brainstorming or writing-plans: the issue is `ready`, and its triage brief is
+            the plan. Not the worktree, branch-finishing or subagent skills: the branch and
+            the pull request are handled as described below.
+            Where a skill and the instructions below disagree, the instructions below win.
+
+            ${{ steps.files.outputs.prompt }}
+          settings: ${{ inputs.settings }}
+          # acceptEdits makes the allow list strict: file edits inside the workspace, the
+          # commands below, and nothing else (the action's default, auto mode, would let a
+          # safety review pass other commands). No Bash(*), no Bash(git:*), no installs.
+          claude_args: |
+            --model opus
+            --max-turns 150
+            --permission-mode acceptEdits
+            --allowedTools "Skill"
+            --add-dir /home/runner/.claude/plugins
+            --allowedTools "${{ inputs.tools }}"
+            --allowedTools "Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git mv *),Bash(git rm *),Bash(git commit *),Bash(git push origin HEAD)"
+            --allowedTools "Bash(gh issue view *),Bash(gh issue comment *),Bash(gh pr create --draft *),Bash(gh pr list *),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr comment *),Bash(gh pr checks *)"
+
+      - name: What the run did
+        if: always()
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" || true
+
+      - name: Finish up
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: |
+          label() { gh api -X POST "repos/$REPO/issues/$1/labels" -f "labels[]=$2" --silent; }
+          unlabel() { gh api -X DELETE "repos/$REPO/issues/$1/labels/$2" --silent 2>/dev/null || true; }
+
+          limit=false
+          if [[ "$CLAUDE_OUTCOME" != "success" ]] && bash "$SCRIPTS/usage-limit.sh" "$EXECUTION_FILE"; then
+            limit=true
+          fi
+
+          pr=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%/*}:$BRANCH" --jq '.[0].number // empty')
+
+          # Whoever opened it, the PR starts as a draft with the agreed label, milestone and
+          # assignee. Done here so it does not depend on Claude. It is marked ready further
+          # down, and only when the run finished cleanly.
+          if [[ -n "$pr" ]]; then
+            if [[ "$(gh api "repos/$REPO/pulls/$pr" --jq '.draft')" != "true" ]]; then
+              gh pr ready "$pr" --undo --repo "$REPO"
+            fi
+            label "$pr" claude-pr
+            gh api -X POST "repos/$REPO/issues/$pr/assignees" -f "assignees[]=$ASSIGNEE" --silent
+            if [[ -n "$MILESTONE" ]]; then
+              gh api -X PATCH "repos/$REPO/issues/$pr" -F "milestone=$MILESTONE" --silent
+            fi
+          fi
+
+          if [[ "$limit" == "true" ]]; then
+            # Usage limit: post nothing. The issue goes back to the queue. If a draft PR is
+            # already open the issue no longer counts as eligible, so the PR is marked for
+            # the queue to continue instead.
+            unlabel "$ISSUE" in-progress
+            if [[ -n "$pr" ]]; then label "$pr" feedback-pending; fi
+            echo "::notice::Usage limit reached. #$ISSUE went back to the queue."
+            echo "Usage limit reached. #$ISSUE went back to the queue." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          if [[ -n "$pr" ]]; then
+            comments=$(gh api "repos/$REPO/issues/$ISSUE/comments" --paginate --jq '.[].body')
+            if ! grep -Eq "(pull/|#)$pr([^0-9]|$)" <<<"$comments"; then
+              gh issue comment "$ISSUE" --repo "$REPO" --body "Pull request: #$pr"
+            fi
+            echo "PR #$pr for #$ISSUE." >> "$GITHUB_STEP_SUMMARY"
+          else
+            # No PR to hand over. in-progress stays, so the queue does not retry it every night.
+            # Say what is there to take over. No branch on GitHub means no push ever got
+            # through, which points at the workflow or the Claude app's access, not the issue.
+            default=$(gh api "repos/$REPO" --jq '.default_branch')
+            if ahead=$(gh api "repos/$REPO/compare/$default...$BRANCH" --jq '.ahead_by' 2>/dev/null); then
+              if [[ "$ahead" == "0" ]]; then
+                where="The branch \`$BRANCH\` is on GitHub but has no commits: the push works, and the run stopped before it committed anything. The next run on this issue starts from the current \`$default\`."
+              else
+                where="Whatever it pushed is on \`$BRANCH\` ($ahead commits)."
+              fi
+            else
+              where="Nothing was pushed: the branch \`$BRANCH\` does not exist on GitHub. That means the push was refused or never tried, so look at the workflow and the Claude app's access to this repository before the issue."
+            fi
+            gh issue comment "$ISSUE" --repo "$REPO" --body "@$ASSIGNEE the agent run on this issue ended without opening a pull request ($RUN_URL). $where The issue keeps \`in-progress\` so it is not picked up again: remove that label to put it back in the queue."
+            echo "No PR was opened for #$ISSUE." >> "$GITHUB_STEP_SUMMARY"
+            # The chain stops here. A run without a PR can mean the workflow itself is
+            # broken (a refused push did this to eleven issues in a row), and starting the
+            # next issue would take the whole backlog out of the queue the same way. The
+            # schedule or the next event tries again.
+            echo "::error::The run on #$ISSUE opened no pull request. The queue does not start the next issue by itself."
+            exit 1
+          fi
+
+          # There may be room for another issue. The next run decides, in this same
+          # concurrency group, so it starts when this one has ended. Not after a usage
+          # limit (above): then the schedule tries again later.
+          gh workflow run agent-queue.yml --repo "$REPO" --ref "$GITHUB_REF_NAME"
+
+          if [[ "$CLAUDE_OUTCOME" != "success" ]]; then
+            echo "::error::The Claude run did not finish cleanly (max turns, a timeout or an error). The pull request stays a draft. See the step above."
+            exit 1
+          fi
+
+          # The work is done: the pull request is ready, and this is the moment it is
+          # reviewed. Marking it ready with the workflow token starts no workflow, so the
+          # review is asked for here. Later reviews are on request, with the label `review`.
+          gh pr ready "$pr" --repo "$REPO"
+          gh workflow run agent-review.yml --repo "$REPO" --ref "$GITHUB_REF_NAME" -f pr="$pr"

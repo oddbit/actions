@@ -1,0 +1,40 @@
+name: Agent kick
+
+# Starts the agent queue when something happened that can give it work, so the queue does not
+# have to poll: an issue became eligible, or an agent PR closed and freed a place under
+# MAX_AGENT_PRS. It only dispatches agent-queue.yml, which decides for itself.
+#
+# A label coming off a closed issue starts nothing: a closed issue is never eligible, and
+# agent-done.yml and people tidying up old issues both remove `in-progress` from them.
+#
+# Kept apart from agent-queue.yml on purpose: that workflow has one concurrency group, and a
+# skipped run for an unrelated label would push a waiting queue run out of it.
+
+# Called by a project's agent-kick.yml on: issues [labeled, unlabeled], pull_request [closed].
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  kick:
+    name: Start the queue
+    if: >-
+      (github.event_name == 'issues' && github.event.action == 'labeled'
+        && contains(fromJSON('["accepted","ready"]'), github.event.label.name))
+      || (github.event_name == 'issues' && github.event.action == 'unlabeled'
+        && github.event.issue.state == 'open'
+        && contains(fromJSON('["no-agent","needs-info","needs-decision","blocked","in-progress"]'), github.event.label.name))
+      || (github.event_name == 'pull_request'
+        && github.event.pull_request.user.login == 'claude[bot]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: gh workflow run agent-queue.yml --repo "$REPO" --ref "$DEFAULT_BRANCH"

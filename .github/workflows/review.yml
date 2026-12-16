@@ -1,0 +1,287 @@
+name: Agent review
+
+# Claude reviews a pull request: the code against the issue it closes and the project's
+# rules, and the built app in a browser (Playwright), beside the screenshots and design files
+# in .design/.
+#
+#   When        a pull request is opened and is not a draft, a draft is marked ready, it gets
+#               the label `review`, or a person or the queue starts it with the pull request's
+#               number (workflow_dispatch). Not on a push: a review takes about four runner
+#               minutes, and most pushes do not need one. To have a later state reviewed, add
+#               the label `review`. The workflow takes it off again, so it can be added again.
+#   Which PRs   from a branch of this repository, by a person or by claude[bot]. Not
+#               Dependabot's, and not one labeled `no-review`.
+#   Result      one comment by github-actions. A new review hides the previous one.
+#   Scope       the issue the pull request closes. What it finds outside goes under "Open a
+#               new issue for", described in full. It never opens an issue.
+#
+# Called by a project's agent-review.yml on: pull_request [opened, ready_for_review, labeled]
+# and workflow_dispatch with the input `pr`, which is read from the event.
+#
+# The project keeps .github/agent/review-prompt.md and .github/agent/site/action.yml, a
+# composite action that installs, builds and starts the app and has the output `site`:
+# "running at <url>" or "not running (<why>)".
+#
+# Claude only reads. It writes the review to a file and plain shell posts it
+# (scripts/review-apply.sh), with the workflow token: a comment made with that token
+# starts no workflow, so a review never starts the feedback workflow and there is no loop.
+#
+# The job condition cannot read `env`, so the bot's login is written out in it.
+
+on:
+  workflow_call:
+    inputs:
+      tools:
+        description: >-
+          The project's own commands Claude may run while reviewing, as one --allowedTools
+          list, for example "Bash(yarn lint),Bash(yarn tsc --noEmit)"
+        type: string
+        required: true
+      timeout-minutes:
+        type: number
+        default: 40
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  AGENT_LOGIN: "claude[bot]"
+
+jobs:
+  review:
+    name: Review
+    # Decided here, so a pull request that gets no review starts no runner.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request'
+        && github.event.pull_request.head.repo.full_name == github.repository
+        && (github.event.pull_request.user.type != 'Bot' || github.event.pull_request.user.login == 'claude[bot]')
+        && !contains(github.event.pull_request.labels.*.name, 'no-review')
+        && ((github.event.action == 'opened' && !github.event.pull_request.draft)
+          || github.event.action == 'ready_for_review'
+          || (github.event.action == 'labeled' && github.event.label.name == 'review')))
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    # A second request makes the running review pointless: it is cancelled.
+    concurrency:
+      group: agent-review-${{ github.event.pull_request.number || github.event.inputs.pr }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write # post the review comment, hide the previous one, take `review` off
+      issues: read
+      actions: read
+      id-token: write # the action trades it for the Claude app's token
+    env:
+      REPO: ${{ github.repository }}
+    steps:
+      # Read from GitHub, not from the event: a run started by hand has no pull request in
+      # its event. PR, SHA and BASE are set for every later step.
+      - name: Which pull request
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number || github.event.inputs.pr }}
+        run: |
+          info=$(gh api "repos/$REPO/pulls/$NUMBER")
+          if [[ "$(jq -r '.state' <<<"$info")" != "open" ]]; then
+            echo "::error::#$NUMBER is not an open pull request."
+            exit 1
+          fi
+          if [[ "$(jq -r '.head.repo.full_name' <<<"$info")" != "$REPO" ]]; then
+            echo "::error::#$NUMBER is from a fork. It is not reviewed."
+            exit 1
+          fi
+          {
+            echo "PR=$NUMBER"
+            echo "SHA=$(jq -r '.head.sha' <<<"$info")"
+            echo "BASE=$(jq -r '.base.ref' <<<"$info")"
+          } | tee -a "$GITHUB_ENV"
+
+      # The pull request's own head, not the merge commit: the review names lines in it.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ env.SHA }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Scratch directory
+        run: |
+          mkdir -p .agent-tmp/shots
+          echo ".agent-tmp/" >> .git/info/exclude
+
+      - id: scripts
+        uses: oddbit/workflows/scripts@v1
+
+      # The screenshots and attached files (a design export as ZIP or HTML) on the pull request
+      # and on the issues it closes, and the assets of the release `design` if there is one,
+      # so the review can compare the app with them. Nothing in this step fails the run.
+      - name: Save the screenshots and the design export
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A person's token: GitHub gives file attachments (ZIP, HTML) to no other kind.
+          ATTACHMENTS_TOKEN: ${{ secrets.ATTACHMENTS_TOKEN }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: |
+          echo ".design/" >> .git/info/exclude
+          issues=$(gh pr view "$PR" --repo "$REPO" --json closingIssuesReferences \
+            --jq '[.closingIssuesReferences[].number] | join(" ")' || true)
+          # shellcheck disable=SC2086 # a list of numbers
+          bash "$SCRIPTS/attachments.sh" .design "$PR" $issues || true
+
+      # The production build of this commit on localhost, for the browser check: the project's
+      # composite action .github/agent/site/action.yml installs, builds and starts it, and
+      # says where it runs. Taken from main, like the prompt, so the pull request cannot change
+      # what runs here. A build that fails does not stop the review: Claude reviews the code
+      # and reports the build error.
+      - name: Take the project's build from main
+        run: |
+          mkdir -p .agent-tmp/site
+          git show "origin/main:.github/agent/site/action.yml" > .agent-tmp/site/action.yml
+      - name: Build and start the app
+        id: site
+        continue-on-error: true
+        uses: ./.agent-tmp/site
+
+      # The browser Claude drives: Playwright's MCP server with the runner's own Chrome. The
+      # first line downloads the package now, so Claude does not wait for it.
+      - name: Set up Playwright
+        run: |
+          npx -y @playwright/mcp@0.0.87 --version
+          cat > "$RUNNER_TEMP/mcp.json" <<JSON
+          {
+            "mcpServers": {
+              "playwright": {
+                "command": "npx",
+                "args": [
+                  "-y", "@playwright/mcp@0.0.87",
+                  "--headless", "--isolated", "--no-sandbox",
+                  "--browser", "chrome",
+                  "--viewport-size", "1280x800",
+                  "--output-dir", "$GITHUB_WORKSPACE/.agent-tmp/shots"
+                ]
+              }
+            }
+          }
+          JSON
+
+      - name: Load the prompt from main
+        id: files
+        run: |
+          {
+            echo "prompt<<AGENT_PROMPT_EOF"
+            git show "origin/main:.github/agent/review-prompt.md"
+            echo "AGENT_PROMPT_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Claude reviews the pull request
+        id: claude
+        continue-on-error: true # the next step decides what a failure means
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          additional_permissions: |
+            actions: read
+          # The action lets no bot start a run unless it is named here. github-actions[bot] is
+          # the actor when the queue asks for the review of a pull request it finished.
+          allowed_bots: "claude[bot],github-actions[bot]"
+          # The action calls every PR a bot opened "untrusted" and denies the project's commands
+          # on it. These are private repositories and the PRs are Claude's own, so there is no
+          # such thing here.
+          restrict_untrusted_prs: "false"
+          # The superpowers skills. The prompt says which of them this run uses.
+          # --add-dir below lets Claude read a skill's own files (a template, a checklist),
+          # which are outside the workspace.
+          plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"
+          plugins: "superpowers@claude-plugins-official"
+          prompt: |
+            REPOSITORY: ${{ github.repository }}
+            PULL REQUEST: #${{ env.PR }}
+            BASE BRANCH: ${{ env.BASE }}
+            COMMIT UNDER REVIEW: ${{ env.SHA }}
+            SITE: ${{ steps.site.outputs.site || 'not running (the build step failed, see the run log)' }}
+
+            SKILLS: the superpowers plugin is installed. Nobody reads or answers during this run,
+            so never ask a question and wait, and never start a skill's interactive steps. Its
+            start-of-session text says to invoke every skill that might apply: in this run
+            that does not hold. Use these, with the Skill tool, and no others:
+            - superpowers:requesting-code-review, for the code part of the review. Fill its
+              code-reviewer template: the requirements are the issue the pull request closes
+              and the project's rules, the range is the base branch to the commit under
+              review. Dispatch that one reviewer subagent, once. Check each of its findings
+              against the code yourself before it goes into the review, and write the
+              review in the form described below, not in the subagent's.
+            Where a skill and the instructions below disagree, the instructions below win.
+
+            ${{ steps.files.outputs.prompt }}
+          # Read-only on purpose: read the repository and GitHub, drive the browser, write
+          # the review under .agent-tmp/. No push, no comment, no label.
+          claude_args: |
+            --model opus
+            --max-turns 80
+            --permission-mode acceptEdits
+            --allowedTools "Skill,Task,Agent"
+            --add-dir /home/runner/.claude/plugins
+            --mcp-config ${{ runner.temp }}/mcp.json
+            --allowedTools "mcp__playwright"
+            --allowedTools "${{ inputs.tools }}"
+            --allowedTools "Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *)"
+            --allowedTools "Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr list *),Bash(gh issue view *)"
+
+      - name: What the run did
+        if: always()
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" || true
+
+      - name: Keep the screenshots
+        id: shots
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: review-screenshots
+          path: .agent-tmp/shots/
+          include-hidden-files: true
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Post the review
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          RUN_URL: ${{ steps.shots.outputs.artifact-id && format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) || '' }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: |
+          [[ "$CLAUDE_OUTCOME" != "skipped" && "$CLAUDE_OUTCOME" != "cancelled" ]] || exit 0
+          if [[ "$CLAUDE_OUTCOME" != "success" ]]; then
+            if bash "$SCRIPTS/usage-limit.sh" "$EXECUTION_FILE"; then
+              # Usage limit: post nothing. The label `review` asks for it again.
+              echo "::notice::Usage limit reached. #$PR was not reviewed at ${SHA:0:7}."
+              echo "Usage limit reached. #$PR was not reviewed at ${SHA:0:7}." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "::error::The Claude run did not finish cleanly (max turns, a timeout or an error). Nothing was posted on #$PR."
+            exit 1
+          fi
+          # The action ends as a success without running Claude when the pull request
+          # changes this workflow file: it only runs the version that is on main.
+          if [[ -z "$EXECUTION_FILE" && ! -s .agent-tmp/review.md ]]; then
+            echo "::notice::Claude did not run: this pull request changes agent-review.yml, and the action only runs the version on main."
+            echo "Not reviewed: this pull request changes agent-review.yml." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          bash "$SCRIPTS/review-apply.sh" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # So the label can be added again for the next review. Removed with the workflow token,
+      # which starts no workflow.
+      - name: Take the label `review` off
+        if: always() && env.PR != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X DELETE "repos/$REPO/issues/$PR/labels/review" --silent 2>/dev/null || true

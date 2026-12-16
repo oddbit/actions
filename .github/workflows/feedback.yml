@@ -1,0 +1,326 @@
+name: Agent feedback
+
+# Claude answers feedback on its own pull requests, right away and at any hour.
+#
+#   Agent PR   an open PR whose author is claude[bot]. PRs by people never count.
+#   Triggers   a person submits a review, a person comments on the conversation, CI fails,
+#              or the queue hands over a PR labeled feedback-pending (workflow_dispatch).
+#
+# One run per review: GitHub wraps every inline comment in a review (a single comment and a
+# reply in a thread are each a review of their own, a batch is one review), so
+# pull_request_review fires once per submission and pull_request_review_comment, which fires
+# once per inline comment, is deliberately not a trigger.
+#
+# The job condition cannot read `env`, so the bot's login is written out in it.
+
+# Called by a project's agent-feedback.yml on: pull_request_review [submitted], issue_comment
+# [created], workflow_run [completed] of the project's CI workflow, and workflow_dispatch with
+# the input `pr`, which is read from the event.
+#
+# The project keeps .github/agent/feedback-prompt.md and .github/agent/setup/action.yml.
+
+on:
+  workflow_call:
+    inputs:
+      tools:
+        description: >-
+          The project's own commands Claude may run, as one --allowedTools list, for example
+          "Bash(yarn lint),Bash(yarn build)". Git and gh commands are added here.
+        type: string
+        required: true
+      settings:
+        description: Claude Code settings as JSON, for example the env a build needs
+        type: string
+        default: ""
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  AGENT_LOGIN: "claude[bot]"
+  MAX_CI_FIXES: "2"
+
+jobs:
+  feedback:
+    name: Feedback
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event_name == 'pull_request_review'
+        && github.event.pull_request.user.login == 'claude[bot]'
+        && github.event.pull_request.state == 'open'
+        && github.event.review.user.type != 'Bot')
+      || (github.event_name == 'issue_comment'
+        && github.event.issue.pull_request
+        && github.event.issue.user.login == 'claude[bot]'
+        && github.event.issue.state == 'open'
+        && github.event.comment.user.type != 'Bot')
+      || (github.event_name == 'workflow_run'
+        && github.event.workflow_run.conclusion == 'failure'
+        && github.event.workflow_run.event == 'pull_request'
+        && startsWith(github.event.workflow_run.head_branch, 'claude/'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # Feedback on one PR is handled in order, never in parallel. GitHub keeps one waiting run
+    # per group and drops older waiting ones, which is fine: a run handles everything that is
+    # open on the PR, not only what started it.
+    concurrency:
+      group: agent-pr-${{ github.event.inputs.pr || github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number || github.event.workflow_run.head_branch }}
+      cancel-in-progress: false
+    permissions:
+      contents: read # Claude pushes with the Claude app's token, not this one
+      issues: write
+      pull-requests: write
+      actions: read
+      id-token: write # the action trades it for the Claude app's token
+    env:
+      REPO: ${{ github.repository }}
+    steps:
+      - name: Decide whether to run
+        id: gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.inputs.pr || github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
+          REVIEW_ID: ${{ github.event.review.id }}
+          REVIEW_STATE: ${{ github.event.review.state }}
+          REVIEW_HAS_BODY: ${{ github.event.review.body && 'true' || 'false' }}
+          CI_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          CI_RUN_URL: ${{ github.event.workflow_run.html_url }}
+        run: |
+          label() { gh api -X POST "repos/$REPO/issues/$pr/labels" -f "labels[]=$1" --silent; }
+          unlabel() { gh api -X DELETE "repos/$REPO/issues/$pr/labels/$1" --silent 2>/dev/null || true; }
+          skip() {
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped: $1" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          }
+
+          pr="$PR_NUMBER"
+          if [[ -z "$pr" && "$EVENT" == "workflow_run" ]]; then
+            pr=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%/*}:$CI_BRANCH" --jq '.[0].number // empty')
+          fi
+          [[ -n "$pr" ]] || skip "no pull request for this event"
+
+          info=$(gh api "repos/$REPO/pulls/$pr")
+          [[ "$(jq -r '.state' <<<"$info")" == "open" ]] || skip "#$pr is not open"
+          [[ "$(jq -r '.user.login' <<<"$info")" == "$AGENT_LOGIN" ]] || skip "#$pr was not opened by $AGENT_LOGIN"
+          [[ "$(jq -r '.head.repo.full_name' <<<"$info")" == "$REPO" ]] || skip "#$pr is from a fork"
+          has() { jq -e --arg l "$1" '.labels | any(.name == $l)' <<<"$info" >/dev/null; }
+
+          ci_label=""
+          case "$EVENT" in
+            pull_request_review)
+              # An approval with nothing written has nothing to answer.
+              if [[ "$REVIEW_STATE" == "approved" && "$REVIEW_HAS_BODY" == "false" ]]; then
+                n=$(gh api "repos/$REPO/pulls/$pr/reviews/$REVIEW_ID/comments" --jq 'length')
+                [[ "$n" != "0" ]] || skip "an approval without comments"
+              fi
+              trigger="A person submitted a review (id $REVIEW_ID, state $REVIEW_STATE)."
+              ;;
+            issue_comment)
+              trigger="A person commented on the pull request's conversation."
+              ;;
+            workflow_dispatch)
+              trigger="A run on this pull request was cut short by a usage limit earlier. Handle whatever is open now. If your last run was an implementation that never reached its final summary comment, finish that implementation first: read the issue the pull request closes and the pull request's 'What is left'."
+              ;;
+            workflow_run)
+              [[ "$(jq -r '.head.sha' <<<"$info")" == "$CI_SHA" ]] || skip "CI failed on a commit that is no longer the head of #$pr"
+              # At most MAX_CI_FIXES automatic attempts in a row. A person's review or
+              # comment resets the count (below).
+              if has ci-fix-stopped; then
+                skip "CI fixes on #$pr are stopped until a person responds"
+              elif has "ci-fix-$MAX_CI_FIXES"; then
+                failed=$(gh api "repos/$REPO/actions/runs/$CI_RUN_ID/jobs" --jq '[.jobs[] | select(.conclusion == "failure") | "- " + .name] | join("\n")')
+                gh pr comment "$pr" --repo "$REPO" --body "CI is still failing after $MAX_CI_FIXES automatic fix attempts, so the agent stops here until a person responds with a review or a comment.
+
+          Failing in $CI_RUN_URL:
+          $failed"
+                label ci-fix-stopped
+                skip "CI still fails on #$pr after $MAX_CI_FIXES attempts, said so on the PR"
+              fi
+              attempt=1
+              while has "ci-fix-$attempt"; do attempt=$((attempt + 1)); done
+              ci_label="ci-fix-$attempt"
+              label "$ci_label"
+              trigger="CI failed on the head commit (automatic fix attempt $attempt of $MAX_CI_FIXES): $CI_RUN_URL"
+              ;;
+          esac
+
+          if [[ "$EVENT" != "workflow_run" ]]; then
+            # A person responded (or the queue resumes): CI fix attempts count from zero again.
+            for l in $(jq -r '.labels[].name | select(startswith("ci-fix-"))' <<<"$info"); do unlabel "$l"; done
+          fi
+          unlabel feedback-pending
+
+          {
+            echo "run=true"
+            echo "pr=$pr"
+            echo "branch=$(jq -r '.head.ref' <<<"$info")"
+            echo "ci_label=$ci_label"
+            echo "trigger=$trigger"
+          } >> "$GITHUB_OUTPUT"
+
+      # The branch itself at its latest commit, developers' pushes included. Not the merge
+      # commit a pull_request_review event would check out by default.
+      - uses: actions/checkout@v7
+        if: steps.gate.outputs.run == 'true'
+        with:
+          ref: ${{ steps.gate.outputs.branch }}
+          fetch-depth: 0
+          # Since checkout v6 the job token (contents: read) is kept in a separate git config
+          # file that the Claude action cannot replace, so its push was refused with 403.
+          # Leave no credentials: Claude pushes with the Claude app's token only.
+          persist-credentials: false
+
+      # A second lock on persist-credentials: false. If a checkout ever leaves the job token
+      # (contents: read) in git's config again, it shadows the Claude app's token and every
+      # push is refused with 403. No later step uses git with the job token.
+      - name: Leave no job-token credentials in git
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          keys=$(git config --local --name-only --get-regexp '^includeif\.gitdir:' || true)
+          while IFS= read -r key; do
+            [[ -z "$key" ]] || git config --local --unset-all "$key"
+          done <<<"$keys"
+          git config --local --unset-all 'http.https://github.com/.extraheader' || true
+
+      - name: Scratch directory for message files
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          mkdir -p .agent-tmp
+          echo ".agent-tmp/" >> .git/info/exclude
+
+      # The project's own preparation (install, whatever the tests need): its composite action
+      # .github/agent/setup/action.yml. Taken from main, like the prompt, so a branch cannot
+      # change what runs before Claude does.
+      - name: Take the project's setup from main
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          mkdir -p .agent-tmp/setup
+          git show "origin/main:.github/agent/setup/action.yml" > .agent-tmp/setup/action.yml
+      - name: Set the project up
+        if: steps.gate.outputs.run == 'true'
+        uses: ./.agent-tmp/setup
+
+      # Claude cannot open an attachment, so the screenshots on the pull request (its
+      # comments, reviews and inline threads) and on the issues it closes are saved for it,
+      # with attached files (a design export as ZIP or HTML) and the assets of the release
+      # `design` if there is one. Nothing in this step fails the run.
+      - id: scripts
+        if: steps.gate.outputs.run == 'true'
+        uses: oddbit/workflows/scripts@v1
+      - name: Save the screenshots and the design export
+        if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # A person's token: GitHub gives file attachments (ZIP, HTML) to no other kind.
+          ATTACHMENTS_TOKEN: ${{ secrets.ATTACHMENTS_TOKEN }}
+          PR: ${{ steps.gate.outputs.pr }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: |
+          echo ".design/" >> .git/info/exclude
+          issues=$(gh pr view "$PR" --repo "$REPO" --json closingIssuesReferences \
+            --jq '[.closingIssuesReferences[].number] | join(" ")' || true)
+          # shellcheck disable=SC2086 # a list of numbers
+          bash "$SCRIPTS/attachments.sh" .design "$PR" $issues || true
+
+      - name: Load the prompt from main
+        id: files
+        if: steps.gate.outputs.run == 'true'
+        run: |
+          {
+            echo "prompt<<AGENT_PROMPT_EOF"
+            git show "origin/main:.github/agent/feedback-prompt.md"
+            echo "AGENT_PROMPT_EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Claude handles the feedback
+        id: claude
+        if: steps.gate.outputs.run == 'true'
+        continue-on-error: true # the next step decides what a failure means
+        uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          additional_permissions: |
+            actions: read
+          # The action lets no bot start a run unless it is named here. claude[bot] is the
+          # actor when CI failed on Claude's own push, github-actions[bot] when the queue
+          # hands a PR over.
+          allowed_bots: "claude[bot],github-actions[bot]"
+          # The action calls every PR a bot opened "untrusted" and denies the project's
+          # commands on it. These are private repositories and the PRs are Claude's own, so
+          # there is no such thing here.
+          restrict_untrusted_prs: "false"
+          # The superpowers skills. The prompt says which of them this run uses.
+          # --add-dir below lets Claude read a skill's own files (a template, a checklist),
+          # which are outside the workspace.
+          plugin_marketplaces: "https://github.com/anthropics/claude-plugins-official.git"
+          plugins: "superpowers@claude-plugins-official"
+          prompt: |
+            REPOSITORY: ${{ github.repository }}
+            PULL REQUEST: #${{ steps.gate.outputs.pr }}
+            BRANCH: ${{ steps.gate.outputs.branch }}
+            WHAT STARTED THIS RUN: ${{ steps.gate.outputs.trigger }}
+
+            SKILLS: the superpowers plugin is installed. Nobody reads or answers during this run,
+            so never ask a question and wait, and never start a skill's interactive steps. Its
+            start-of-session text says to invoke every skill that might apply: in this run
+            that does not hold. Use these, with the Skill tool, and no others:
+            - superpowers:receiving-code-review, for every review and comment you answer.
+            - superpowers:systematic-debugging, when CI, a test or the build fails.
+            - superpowers:verification-before-completion, before you push and before you say
+              that something is fixed.
+            Where a skill and the instructions below disagree, the instructions below win.
+
+            ${{ steps.files.outputs.prompt }}
+          settings: ${{ inputs.settings }}
+          # A strict list, as in queue.yml. On top of it: read CI logs, reply in this
+          # PR's threads, and merge the branch's own remote if it moved during the run.
+          claude_args: |
+            --model opus
+            --max-turns 80
+            --permission-mode acceptEdits
+            --allowedTools "Skill"
+            --add-dir /home/runner/.claude/plugins
+            --allowedTools "${{ inputs.tools }}"
+            --allowedTools "Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git mv *),Bash(git rm *),Bash(git commit *),Bash(git push origin HEAD),Bash(git pull --no-rebase --no-edit origin ${{ steps.gate.outputs.branch }})"
+            --allowedTools "Bash(gh issue view *),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr comment *),Bash(gh pr checks *),Bash(gh run view *),Bash(gh run list *),Bash(gh api repos/${{ github.repository }}/pulls/${{ steps.gate.outputs.pr }}/comments*),Bash(gh api repos/${{ github.repository }}/pulls/${{ steps.gate.outputs.pr }}/reviews*)"
+
+      - name: What the run did
+        if: always() && steps.gate.outputs.run == 'true'
+        env:
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" || true
+
+      - name: Finish up
+        if: always() && steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.gate.outputs.pr }}
+          CI_LABEL: ${{ steps.gate.outputs.ci_label }}
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
+          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: |
+          [[ "$CLAUDE_OUTCOME" != "success" ]] || exit 0
+
+          if bash "$SCRIPTS/usage-limit.sh" "$EXECUTION_FILE"; then
+            # Usage limit: post nothing. The queue picks the PR up again later, and a CI fix
+            # that never ran does not count as an attempt.
+            gh api -X POST "repos/$REPO/issues/$PR/labels" -f "labels[]=feedback-pending" --silent
+            if [[ -n "$CI_LABEL" ]]; then
+              gh api -X DELETE "repos/$REPO/issues/$PR/labels/$CI_LABEL" --silent || true
+            fi
+            echo "::notice::Usage limit reached. #$PR is labeled feedback-pending for the queue."
+            echo "Usage limit reached. #$PR is labeled feedback-pending for the queue." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          echo "::error::The Claude run did not finish cleanly (max turns, a timeout or an error). See the step above."
+          exit 1

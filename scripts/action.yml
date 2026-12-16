@@ -1,0 +1,14 @@
+name: Agent scripts
+description: >-
+  Makes the scripts of this folder available to a job. A reusable workflow runs in the
+  caller's workspace and cannot read its own repository, so the scripts come through here.
+outputs:
+  dir:
+    description: Folder on the runner that holds the scripts
+    value: ${{ steps.dir.outputs.dir }}
+runs:
+  using: composite
+  steps:
+    - id: dir
+      shell: bash
+      run: echo "dir=$GITHUB_ACTION_PATH" >> "$GITHUB_OUTPUT"
