@@ -36,16 +36,20 @@ Each workflow file starts with a comment that explains it in full.
                                        Output `site`: "running at <url>" or "not running (<why>)"
 ```
 
-Copy the callers and the two actions from `oddbit/cuti` or `oddbit/oddbit-website` and adjust.
+Copy the callers from [`examples/workflows`](examples/workflows) and the two actions from
+[`examples/agent`](examples/agent), and adjust them. The prompts are the project's own: they
+say what the project is, what its rules are and what done means.
 
 ## Inputs
 
 | Input | Workflows | |
 |---|---|---|
 | `tools` | queue, feedback, review | Required. The project's commands Claude may run, as one `--allowedTools` list: `"Bash(yarn lint),Bash(yarn build)"`. Git and gh commands are added by the workflow. |
+| `default-assignee` | triage, queue | Required. Login of who is asked, or takes over, when an issue has no person on it. |
 | `settings` | queue, feedback | Claude Code settings as JSON, for the env a build needs. |
 | `timeout-minutes` | review | Default 40. |
-| `default-assignee` | triage, queue | Who is asked or takes over when an issue has no person on it. Default `DennisAlund`. |
+| `public` | triage, feedback | For a public repository. See below. Default false. |
+| `close-non-issues` | triage | Allows the verdict `not-an-issue`. See below. Default false. |
 
 Callers pass `secrets: inherit`.
 
@@ -57,15 +61,38 @@ Callers pass `secrets: inherit`.
 | `ATTACHMENTS_TOKEN` | secret | A classic personal access token with the `repo` scope, from an account that can read the project. GitHub serves a private repository's file attachments (a ZIP or HTML attached to a comment) only to a person's token, never to a workflow's. Without it screenshots still arrive and attached files are skipped with a warning. |
 | `MAX_AGENT_PRS` | variable | How many agent pull requests may be open. Default 4. |
 | `TRIAGE_NUDGE_DAYS` | variable | Days before triage reminds about unanswered questions. Default 7. |
+| `TRIAGE_MAX_PER_DAY` | variable | Triage runs a day that issues and comments may start. Default 30 with `public`, otherwise no limit. |
 
-Both secrets are organisation secrets with the visibility "selected repositories". Add a new
-project to both.
+Set both as organisation secrets, so a new project needs no secret of its own.
 
 ## Labels a project needs
 
 `accepted`, `ready`, `needs-info`, `needs-decision`, `blocked`, `no-agent`, `in-progress`,
 `priority`, `triage-pending`, `claude-pr`, `feedback-pending`, `ci-fix-1`, `ci-fix-2`,
-`ci-fix-stopped`, `review`, `no-review`.
+`ci-fix-stopped`, `review`, `no-review`, and `not-an-issue` with `close-non-issues`.
+
+## Public repositories
+
+In a public repository anyone can open an issue and comment, so two workflows take a switch.
+
+**Triage, `public: true`.** Triage runs for every new issue and comment, whoever wrote it.
+Claude then works with the workflow's own token, and can only read the repository and
+GitHub and write its two result files: the labels, the comment and the closing are done by
+plain shell afterwards. Once `TRIAGE_MAX_PER_DAY` runs were made in a day, issues and
+comments start no more; the daily sweep takes what was left.
+
+**Triage, `close-non-issues: true`.** Adds the verdict `not-an-issue`, for a report that is
+not a defect or a task: it works as intended, or it is a mistake in use. The triage comment
+explains why, politely and concretely, and the issue is closed as not planned with the label
+`not-an-issue`. Reopening the issue has it triaged again. The project's triage prompt says
+when the verdict applies; without the input the verdict is refused.
+
+**Feedback, `public: true`.** Only a review or comment by the owner, a member or a
+collaborator starts Claude on its pull request.
+
+Nothing is built without a person: the queue takes an issue only when it has the label
+`accepted`, and only people with triage access can set labels. The review skips pull
+requests from forks.
 
 ## When the review runs
 
@@ -95,9 +122,6 @@ The project's prompt wins where it and a skill disagree.
 Callers use `@main`, and so do the workflows for their own scripts
 (`oddbit/actions/scripts@main`). A change pushed to `main` is live in every project at its next
 run, so test a risky change on a branch first: point one project's caller at the branch.
-
-This repository is private. Settings, Actions, General, Access is set to "Accessible from
-repositories in the oddbit organization".
 
 ## Attribution
 

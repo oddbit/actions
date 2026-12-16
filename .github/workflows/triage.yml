@@ -31,9 +31,24 @@ on:
   workflow_call:
     inputs:
       default-assignee:
-        description: Who is asked when an issue has no author or assignee that is a person
+        description: Login of who is asked when an issue has no author or assignee that is a person
         type: string
-        default: DennisAlund
+        required: true
+      public:
+        description: >-
+          For a public repository, where anyone can open an issue or comment. Triage then
+          also runs for people without write access, Claude gets the workflow's own token
+          instead of the Claude app's, and issue events stop starting runs once
+          TRIAGE_MAX_PER_DAY runs have been made that day.
+        type: boolean
+        default: false
+      close-non-issues:
+        description: >-
+          Allows the verdict `not-an-issue`: the triage comment explains why the report is
+          not a defect or a task (it works as intended, or it is a mistake in use), and the
+          issue is closed as not planned. The project's triage prompt says when to use it.
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -67,6 +82,7 @@ jobs:
       contents: read
       issues: write # the hold note and the nudges
       pull-requests: read # whether an open PR already closes the issue
+      actions: read # how many triage runs were made today
     outputs:
       issues: ${{ steps.plan.outputs.issues }}
     steps:
@@ -83,6 +99,8 @@ jobs:
           SWEEP: ${{ github.event.inputs.sweep || 'untriaged' }}
           SCRIPTS: ${{ steps.scripts.outputs.dir }}
           NUDGE_DAYS: ${{ vars.TRIAGE_NUDGE_DAYS || '7' }}
+          # 0 is no limit. A public repository gets one unless the variable says otherwise.
+          MAX_PER_DAY: ${{ vars.TRIAGE_MAX_PER_DAY || (inputs.public && '30' || '0') }}
         run: |
           bash "$SCRIPTS/triage-plan.sh" | tee -a "$GITHUB_OUTPUT"
           {
@@ -185,6 +203,12 @@ jobs:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The action lets no bot start a run unless it is named here.
           allowed_bots: "github-actions[bot]"
+          # In a public repository the person who opened or commented on the issue usually
+          # has no write access, and the action refuses those unless told otherwise. It
+          # allows them only with the workflow's own token, which ends with the job. What
+          # keeps this safe is below: Claude can read, and write two files, nothing else.
+          github_token: ${{ inputs.public && github.token || '' }}
+          allowed_non_write_users: ${{ inputs.public && '*' || '' }}
           # The superpowers skills. The prompt says which of them this run uses.
           # --add-dir below lets Claude read a skill's own files (a template, a checklist),
           # which are outside the workspace.
@@ -195,6 +219,7 @@ jobs:
             ISSUE: #${{ matrix.issue }}
             ASK: ${{ steps.prepare.outputs.ask }}
             SCREENSHOTS SAVED: ${{ steps.prepare.outputs.images }} in .agent-tmp/images/
+            VERDICT not-an-issue: ${{ inputs.close-non-issues && 'allowed' || 'not allowed in this repository' }}
 
             SKILLS: the superpowers plugin is installed. Nobody reads or answers during this run,
             so never ask a question and wait, and never start a skill's interactive steps. Its
@@ -232,6 +257,7 @@ jobs:
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          CLOSE_NON_ISSUES: ${{ inputs.close-non-issues }}
           SCRIPTS: ${{ steps.scripts.outputs.dir }}
         run: |
           if [[ "$CLAUDE_OUTCOME" != "success" ]]; then

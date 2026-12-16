@@ -11,13 +11,13 @@
 #   mode=issue     issue=<n> milestone=<n|> assignee=<login>   the next accepted issue
 #   mode=none      reason=<text>                           nothing to start
 #
-# Needs: gh (GH_TOKEN), jq, REPO=owner/name.
+# Needs: gh (GH_TOKEN), jq, REPO=owner/name, DEFAULT_ASSIGNEE.
 set -euo pipefail
 
 : "${REPO:?REPO=owner/name is required}"
 export AGENT_LOGIN="${AGENT_LOGIN:-claude[bot]}"
 MAX_AGENT_PRS="${MAX_AGENT_PRS:-4}"
-DEFAULT_ASSIGNEE="${DEFAULT_ASSIGNEE:-DennisAlund}"
+: "${DEFAULT_ASSIGNEE:?DEFAULT_ASSIGNEE, a login, is required}"
 
 none() {
   echo "mode=none"

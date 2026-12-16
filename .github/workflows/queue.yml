@@ -43,9 +43,9 @@ on:
         type: string
         default: ""
       default-assignee:
-        description: Who takes over when the issue has no assignee
+        description: Login of who takes over when the issue has no assignee
         type: string
-        default: DennisAlund
+        required: true
 
 permissions: {}
 

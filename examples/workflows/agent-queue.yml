@@ -1,0 +1,43 @@
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/actions.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+#
+# An example to copy into a project and adjust. See the README.
+
+name: Agent queue
+
+# Picks the next accepted and ready issue and has Claude build it in a pull request, one at a
+# time. The workflow itself is oddbit/actions, queue.yml: read its head for how it works.
+# This file holds the triggers and what is this project's own.
+#
+# This project's part: .github/agent/implement-prompt.md, .github/agent/setup/action.yml, and
+# the commands Claude may run (`tools`).
+#
+# The schedule is only the way back after a usage limit, when no event will come.
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"
+  workflow_dispatch:
+
+# One queue run at a time, so it never starts two issues.
+concurrency:
+  group: agent-queue
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  queue:
+    uses: oddbit/actions/.github/workflows/queue.yml@main
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      actions: write
+      id-token: write
+    secrets: inherit
+    with:
+      default-assignee: your-login
+      tools: "Bash(yarn lint),Bash(yarn lint --fix),Bash(yarn tsc --noEmit),Bash(yarn build),Bash(yarn eslint *)"

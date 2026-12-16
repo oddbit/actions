@@ -1,0 +1,23 @@
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/actions.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+#
+# An example to copy into a project and adjust. See the README.
+
+name: Agent done
+
+# Takes `in-progress` off an issue when it closes. The workflow itself is oddbit/actions,
+# done.yml. This file holds the trigger.
+
+on:
+  issues:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  done:
+    uses: oddbit/actions/.github/workflows/done.yml@main
+    permissions:
+      issues: write

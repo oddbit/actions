@@ -19,7 +19,7 @@
 # Never triaged: a closed issue, one labeled in-progress or no-agent, one an open PR closes.
 # From then on the conversation belongs to the pull request.
 #
-# Needs: gh (GH_TOKEN), jq, REPO=owner/name.
+# Needs: gh (GH_TOKEN), jq, REPO=owner/name. Optional: MAX_PER_DAY.
 set -euo pipefail
 
 : "${REPO:?REPO=owner/name is required}"
@@ -29,6 +29,26 @@ ISSUE="${ISSUE:-}"
 SWEEP="${SWEEP:-untriaged}"
 NUDGE_DAYS="${NUDGE_DAYS:-7}"
 MAX_ISSUES="${MAX_ISSUES:-50}"
+
+# A brake for a repository anyone can write issues in: once MAX_PER_DAY triage runs were made
+# today, an issue or a comment starts no more. The daily sweep and a person from the Actions
+# tab still do, and the sweep takes every issue that has no verdict yet. 0 is no limit.
+MAX_PER_DAY="${MAX_PER_DAY:-0}"
+if ((MAX_PER_DAY > 0)) && [[ "$EVENT" == "issues" || "$EVENT" == "issue_comment" ]]; then
+  file="${GITHUB_WORKFLOW_REF:-}"
+  file="${file%%@*}"
+  file="${file##*/}"
+  today=$(date -u +%Y-%m-%d)
+  # Runs that did something end as success or failure. One that had nothing to do was skipped.
+  runs=$(gh api "repos/$REPO/actions/workflows/${file:-agent-triage.yml}/runs?created=%3E%3D$today&status=success&per_page=1" --jq '.total_count' 2>/dev/null || echo 0)
+  if ((runs >= MAX_PER_DAY)); then
+    echo "issues=[]"
+    echo "held="
+    echo "nudge=[]"
+    echo "reason=$runs triage runs today, the limit is $MAX_PER_DAY. The daily sweep takes #$ISSUE"
+    exit 0
+  fi
+fi
 
 fields='
   number

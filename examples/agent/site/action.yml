@@ -1,0 +1,47 @@
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/actions.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+#
+# An example to copy into a project and adjust. See the README.
+
+name: Agent site
+description: >-
+  Builds and starts the site for the agent review's browser check. Used by oddbit/actions
+  (review), which takes this file from main.
+outputs:
+  site:
+    description: '"running at <url>" or "not running (<why>)"'
+    value: ${{ steps.site.outputs.site }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version-file: package.json
+        cache: yarn
+    - run: yarn install --frozen-lockfile
+      shell: bash
+
+    # The production build of this commit on localhost:3000. A build that fails does not fail
+    # the step: it says so in `site`, and Claude reviews the code and reports the build error.
+    - name: Build and start the site
+      id: site
+      shell: bash
+      run: |
+        site="not running"
+        if yarn build > .agent-tmp/build.log 2>&1; then
+          nohup yarn start > .agent-tmp/site.log 2>&1 &
+          for _ in $(seq 1 30); do
+            if curl -sfL -o /dev/null http://localhost:3000/; then
+              site="running at http://localhost:3000"
+              break
+            fi
+            sleep 2
+          done
+          [[ "$site" != "not running" ]] || site="not running (it built but did not start, see .agent-tmp/site.log)"
+        else
+          tail -n 40 .agent-tmp/build.log
+          site="not running (the build failed, see .agent-tmp/build.log)"
+        fi
+        echo "site=$site" | tee -a "$GITHUB_OUTPUT"

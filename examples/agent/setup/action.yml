@@ -1,0 +1,20 @@
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/actions.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+#
+# An example to copy into a project and adjust. See the README.
+
+name: Agent setup
+description: >-
+  What an agent run needs before Claude starts on this project: the dependencies. Used by
+  oddbit/actions (queue and feedback), which takes this file from main.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version-file: package.json
+        cache: yarn
+    - run: yarn install --frozen-lockfile
+      shell: bash

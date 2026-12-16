@@ -1,0 +1,25 @@
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/actions.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+#
+# An example to copy into a project and adjust. See the README.
+
+name: Agent kick
+
+# Starts the agent queue when an issue became eligible or an agent PR closed. The workflow
+# itself is oddbit/actions, kick.yml. This file holds the triggers.
+
+on:
+  issues:
+    types: [labeled, unlabeled]
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+jobs:
+  kick:
+    uses: oddbit/actions/.github/workflows/kick.yml@main
+    permissions:
+      actions: write

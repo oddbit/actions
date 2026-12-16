@@ -1,0 +1,47 @@
+# Copyright (c) Oddbit (https://oddbit.id)
+#
+# This file is part of oddbit/actions.
+# Licensed under the Apache License, Version 2.0. See LICENSE and NOTICE.
+#
+# An example to copy into a project and adjust. See the README.
+
+name: Agent feedback
+
+# Claude answers reviews, comments and failed CI on its own pull requests. The workflow itself
+# is oddbit/actions, feedback.yml: read its head for how it works. This file holds the
+# triggers and what is this project's own.
+#
+# This project's part: .github/agent/feedback-prompt.md, .github/agent/setup/action.yml, the
+# commands Claude may run (`tools`), and the name of the CI workflow under `workflow_run`.
+
+on:
+  pull_request_review:
+    types: [submitted]
+  issue_comment:
+    types: [created]
+  workflow_run:
+    workflows: [CI] # the name of your CI workflow
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Number of the agent PR whose feedback to handle
+        type: number
+        required: true
+
+permissions: {}
+
+jobs:
+  feedback:
+    uses: oddbit/actions/.github/workflows/feedback.yml@main
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      actions: read
+      id-token: write
+    secrets: inherit
+    with:
+      # For a public repository, where anyone can comment:
+      # public: true
+      tools: "Bash(yarn lint),Bash(yarn lint --fix),Bash(yarn tsc --noEmit),Bash(yarn build),Bash(yarn eslint *)"
