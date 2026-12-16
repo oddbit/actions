@@ -48,6 +48,12 @@ on:
           TRIAGE_MAX_PER_DAY runs have been made that day.
         type: boolean
         default: false
+      close-duplicates:
+        description: >-
+          Allows the verdict `duplicate <number>`: the issue gets the label `duplicate`, a
+          comment that links the issue that already covers it, and is closed as a duplicate.
+        type: boolean
+        default: false
       close-non-issues:
         description: >-
           Allows the verdict `not-an-issue`: the triage comment explains why the report is
@@ -228,6 +234,7 @@ jobs:
             ASK: ${{ steps.prepare.outputs.ask }}
             SCREENSHOTS SAVED: ${{ steps.prepare.outputs.images }} in .agent-tmp/images/
             VERDICT not-an-issue: ${{ inputs.close-non-issues && 'allowed' || 'not allowed in this repository' }}
+            VERDICT duplicate: ${{ inputs.close-duplicates && 'allowed, written as `duplicate <number of the original issue>`' || 'not allowed in this repository' }}
 
             SKILLS: the superpowers plugin is installed. Nobody reads or answers during this run,
             so never ask a question and wait, and never start a skill's interactive steps. Its
@@ -266,6 +273,7 @@ jobs:
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CLOSE_NON_ISSUES: ${{ inputs.close-non-issues }}
+          CLOSE_DUPLICATES: ${{ inputs.close-duplicates }}
           SCRIPTS: ${{ steps.scripts.outputs.dir }}
         run: |
           if [[ "$CLAUDE_OUTCOME" != "success" ]]; then

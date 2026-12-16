@@ -51,3 +51,5 @@ jobs:
       # For a public repository, where anyone can open an issue:
       # public: true
       # close-non-issues: true
+      # To close a report that another issue already covers, with a link to it:
+      # close-duplicates: true

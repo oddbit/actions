@@ -50,6 +50,7 @@ say what the project is, what its rules are and what done means.
 | `settings` | queue, feedback | Claude Code settings as JSON, for the env a build needs. |
 | `timeout-minutes` | review | Default 40. |
 | `public` | triage, feedback | For a public repository. See below. Default false. |
+| `close-duplicates` | triage | Allows the verdict `duplicate <number>`. See below. Default false. |
 | `close-non-issues` | triage | Allows the verdict `not-an-issue`. See below. Default false. |
 
 Callers pass `secrets: inherit`.
@@ -70,7 +71,8 @@ Set both as organisation secrets, so a new project needs no secret of its own.
 
 `accepted`, `ready`, `needs-info`, `needs-decision`, `blocked`, `no-agent`, `in-progress`,
 `priority`, `triage-pending`, `claude-pr`, `feedback-pending`, `ci-fix-1`, `ci-fix-2`,
-`ci-fix-stopped`, `review`, `no-review`, and `not-an-issue` with `close-non-issues`.
+`ci-fix-stopped`, `review`, `no-review`, `not-an-issue` with `close-non-issues`, and
+`duplicate` with `close-duplicates`.
 
 ## A staging branch
 
@@ -102,6 +104,13 @@ not a defect or a task: it works as intended, or it is a mistake in use. The tri
 explains why, politely and concretely, and the issue is closed as not planned with the label
 `not-an-issue`. Reopening the issue has it triaged again. The project's triage prompt says
 when the verdict applies; without the input the verdict is refused.
+
+**Triage, `close-duplicates: true`.** Adds the verdict `duplicate <number>`, for a report
+that another issue already covers, open or closed. The issue gets the label `duplicate` and a
+comment that says what the two have in common and links the original, and is closed as a
+duplicate. The number is checked before anything is closed: it must be another issue of the
+same repository. It works in a private repository too. The project's triage prompt says when
+two reports are the same.
 
 **Feedback, `public: true`.** Only a review or comment by the owner, a member or a
 collaborator starts Claude on its pull request.

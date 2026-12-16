@@ -8,12 +8,18 @@
 # comment are set here, so they do not depend on Claude.
 #
 #   .agent-tmp/verdict      `ready`, or one or both of `needs-decision` `needs-info`, or
-#                           `not-an-issue` where CLOSE_NON_ISSUES=true
+#                           `not-an-issue` where CLOSE_NON_ISSUES=true, or
+#                           `duplicate <number>` where CLOSE_DUPLICATES=true
 #   .agent-tmp/comment.md   the triage comment, or absent when the last one still holds
 #
 # `not-an-issue` is for a report that is not a defect or a task: it works as intended, or it is
 # a mistake in use. The comment explains why, and the issue is closed as not planned. It needs
 # a comment, since closing without a word is never the answer.
+#
+# `duplicate <number>` is for a report that another issue already covers. The number is the
+# original's. It is checked here: it must be another issue of this repository, not a pull
+# request. The issue gets the label `duplicate`, the comment with a link to the original that
+# this script adds, and is closed as a duplicate. It needs a comment too.
 #
 # The new comment replaces the last one: older triage comments are hidden as outdated, so an
 # issue shows one current verdict and the thread keeps its history.
@@ -21,7 +27,8 @@
 # Prints queue=true|false (the workflow appends it to $GITHUB_OUTPUT): whether the issue is
 # now accepted and ready, so the agent queue has something to start.
 #
-# Needs: gh (GH_TOKEN), jq, REPO=owner/name, ISSUE. Optional: CLOSE_NON_ISSUES=true.
+# Needs: gh (GH_TOKEN), jq, REPO=owner/name, ISSUE. Optional: CLOSE_NON_ISSUES=true,
+# CLOSE_DUPLICATES=true.
 set -euo pipefail
 
 : "${REPO:?REPO=owner/name is required}"
@@ -35,6 +42,13 @@ if [[ ! -s "$VERDICT_FILE" ]]; then
   exit 1
 fi
 verdict=$(tr -s '[:space:],' ' ' < "$VERDICT_FILE" | sed -E 's/^ //; s/ $//')
+original=""
+if [[ "$verdict" =~ ^duplicate\ #?([0-9]+)$ ]]; then
+  original="${BASH_REMATCH[1]}"
+  verdict="duplicate"
+elif [[ "$verdict" == duplicate* ]]; then
+  verdict="duplicate"
+fi
 case "$verdict" in
   ready | needs-decision | needs-info | "needs-decision needs-info" | "needs-info needs-decision") ;;
   not-an-issue)
@@ -44,6 +58,25 @@ case "$verdict" in
     fi
     if [[ ! -s "$COMMENT_FILE" ]]; then
       echo "::error::not-an-issue for #$ISSUE came without a comment. The issue is not closed." >&2
+      exit 1
+    fi
+    ;;
+  duplicate)
+    if [[ "${CLOSE_DUPLICATES:-false}" != "true" ]]; then
+      echo "::error::The verdict duplicate is not allowed in this repository (#$ISSUE)." >&2
+      exit 1
+    fi
+    if [[ ! -s "$COMMENT_FILE" ]]; then
+      echo "::error::duplicate for #$ISSUE came without a comment. The issue is not closed." >&2
+      exit 1
+    fi
+    if [[ -z "$original" ]]; then
+      echo "::error::duplicate for #$ISSUE names no original issue. Write it as: duplicate <number>." >&2
+      exit 1
+    fi
+    if [[ "$original" == "$ISSUE" ]] \
+      || [[ "$(gh api "repos/$REPO/issues/$original" --jq 'has("pull_request") | not' 2>/dev/null)" != "true" ]]; then
+      echo "::error::#$original is not another issue of this repository. #$ISSUE is not closed as its duplicate." >&2
       exit 1
     fi
     ;;
@@ -67,7 +100,9 @@ if has triage-pending; then
   gh api -X DELETE "repos/$REPO/issues/$ISSUE/labels/triage-pending" --silent
 fi
 
-if [[ "$verdict" == "not-an-issue" ]]; then
+if [[ "$verdict" == "duplicate" ]]; then
+  footer="Closed as a duplicate of #$original, where this is followed. If it is not the same thing, reply with what differs and a maintainer will reopen the issue."
+elif [[ "$verdict" == "not-an-issue" ]]; then
   footer="Closed, since nothing here needs changing in this project. If that is wrong, reply with what is missing from the explanation above and a maintainer will reopen the issue."
 elif [[ "$verdict" == "ready" ]]; then
   if has accepted; then
@@ -108,7 +143,13 @@ if [[ "$verdict" == "not-an-issue" ]]; then
   gh issue close "$ISSUE" --repo "$REPO" --reason "not planned" >&2
 fi
 
-echo "#$ISSUE: $verdict" >&2
+if [[ "$verdict" == "duplicate" ]]; then
+  gh api -X POST "repos/$REPO/issues/$ISSUE/labels" -f "labels[]=duplicate" --silent || true
+  gh api -X PATCH "repos/$REPO/issues/$ISSUE" -f state=closed -f state_reason=duplicate --silent \
+    || gh issue close "$ISSUE" --repo "$REPO" --reason "not planned" >&2
+fi
+
+echo "#$ISSUE: $verdict${original:+ of #$original}" >&2
 if [[ "$verdict" == "ready" ]] && has accepted; then
   echo "queue=true"
 else
