@@ -30,6 +30,12 @@ name: Agent triage
 on:
   workflow_call:
     inputs:
+      base-branch:
+        description: >-
+          The branch Claude reads the code and the triage prompt from. Default: the
+          repository's default branch. Set it where work goes to a staging branch.
+        type: string
+        default: ""
       default-assignee:
         description: Login of who is asked when an issue has no author or assignee that is a person
         type: string
@@ -163,6 +169,8 @@ jobs:
       ISSUE: ${{ matrix.issue }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.base-branch }}
 
       - id: scripts
         uses: oddbit/actions/scripts@main

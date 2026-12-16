@@ -46,6 +46,8 @@ jobs:
     secrets: inherit
     with:
       default-assignee: your-login
+      # Where pull requests go to a staging branch:
+      # base-branch: development
       # For a public repository, where anyone can open an issue:
       # public: true
       # close-non-issues: true

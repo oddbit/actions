@@ -42,6 +42,13 @@ on:
         description: Claude Code settings as JSON, for example the env a build needs
         type: string
         default: ""
+      base-branch:
+        description: >-
+          The branch work goes to: Claude starts from it and opens its pull requests against
+          it, and the prompts and the project's actions are read from it. Default: the
+          repository's default branch. Set it where pull requests go to a staging branch.
+        type: string
+        default: ""
       default-assignee:
         description: Login of who takes over when the issue has no assignee
         type: string
@@ -130,9 +137,11 @@ jobs:
       MILESTONE: ${{ needs.select.outputs.milestone }}
       ASSIGNEE: ${{ needs.select.outputs.assignee }}
       BRANCH: claude/issue-${{ needs.select.outputs.issue }}
+      BASE: ${{ inputs.base-branch || github.event.repository.default_branch || 'main' }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ env.BASE }}
           fetch-depth: 0
           # Since checkout v6 the job token (contents: read) is kept in a separate git config
           # file that the Claude action cannot replace, so its push was refused with 403.
@@ -167,12 +176,12 @@ jobs:
           echo ".agent-tmp/" >> .git/info/exclude
 
       # The project's own preparation (install, whatever the tests need): its composite action
-      # .github/agent/setup/action.yml. Taken from main, like the prompt, so a branch cannot
+      # .github/agent/setup/action.yml. Taken from the base branch, like the prompt, so Claude's branch cannot
       # change what runs before Claude does.
-      - name: Take the project's setup from main
+      - name: Take the project's setup from the base branch
         run: |
           mkdir -p .agent-tmp/setup
-          git show "origin/main:.github/agent/setup/action.yml" > .agent-tmp/setup/action.yml
+          git show "origin/$BASE:.github/agent/setup/action.yml" > .agent-tmp/setup/action.yml
       - name: Set the project up
         uses: ./.agent-tmp/setup
 
@@ -193,12 +202,12 @@ jobs:
           echo ".design/" >> .git/info/exclude
           bash "$SCRIPTS/attachments.sh" .design "$ISSUE" || true
 
-      - name: Load the prompt from main
+      - name: Load the prompt from the base branch
         id: files
         run: |
           {
             echo "prompt<<AGENT_PROMPT_EOF"
-            git show "origin/main:.github/agent/implement-prompt.md"
+            git show "origin/$BASE:.github/agent/implement-prompt.md"
             echo "AGENT_PROMPT_EOF"
           } >> "$GITHUB_OUTPUT"
 
@@ -223,6 +232,7 @@ jobs:
             REPOSITORY: ${{ github.repository }}
             ISSUE: #${{ needs.select.outputs.issue }}
             BRANCH: claude/issue-${{ needs.select.outputs.issue }}
+            BASE BRANCH: ${{ env.BASE }}
             TAKES OVER FROM YOU: @${{ needs.select.outputs.assignee }}
 
             SKILLS: the superpowers plugin is installed. Nobody reads or answers during this run,
@@ -315,7 +325,7 @@ jobs:
             # No PR to hand over. in-progress stays, so the queue does not retry it every night.
             # Say what is there to take over. No branch on GitHub means no push ever got
             # through, which points at the workflow or the Claude app's access, not the issue.
-            default=$(gh api "repos/$REPO" --jq '.default_branch')
+            default="$BASE"
             if ahead=$(gh api "repos/$REPO/compare/$default...$BRANCH" --jq '.ahead_by' 2>/dev/null); then
               if [[ "$ahead" == "0" ]]; then
                 where="The branch \`$BRANCH\` is on GitHub but has no commits: the push works, and the run stopped before it committed anything. The next run on this issue starts from the current \`$default\`."

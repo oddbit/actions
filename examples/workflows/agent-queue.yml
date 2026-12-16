@@ -40,4 +40,6 @@ jobs:
     secrets: inherit
     with:
       default-assignee: your-login
+      # Where pull requests go to a staging branch:
+      # base-branch: development
       tools: "Bash(yarn lint),Bash(yarn lint --fix),Bash(yarn tsc --noEmit),Bash(yarn build),Bash(yarn eslint *)"

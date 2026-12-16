@@ -46,6 +46,7 @@ say what the project is, what its rules are and what done means.
 |---|---|---|
 | `tools` | queue, feedback, review | Required. The project's commands Claude may run, as one `--allowedTools` list: `"Bash(yarn lint),Bash(yarn build)"`. Git and gh commands are added by the workflow. |
 | `default-assignee` | triage, queue | Required. Login of who is asked, or takes over, when an issue has no person on it. |
+| `base-branch` | triage, queue | The branch work goes to, where that is not the default branch. See below. |
 | `settings` | queue, feedback | Claude Code settings as JSON, for the env a build needs. |
 | `timeout-minutes` | review | Default 40. |
 | `public` | triage, feedback | For a public repository. See below. Default false. |
@@ -70,6 +71,21 @@ Set both as organisation secrets, so a new project needs no secret of its own.
 `accepted`, `ready`, `needs-info`, `needs-decision`, `blocked`, `no-agent`, `in-progress`,
 `priority`, `triage-pending`, `claude-pr`, `feedback-pending`, `ci-fix-1`, `ci-fix-2`,
 `ci-fix-stopped`, `review`, `no-review`, and `not-an-issue` with `close-non-issues`.
+
+## A staging branch
+
+Where pull requests go to a staging branch (`development`) and the default branch (`main`) is
+production, pass `base-branch: development` to triage and queue. Claude then reads the code
+from it, starts from it, and opens its pull requests against it. Feedback and review follow
+the pull request's own base branch. The prompts and the two actions are read from that branch.
+
+The six caller files must still be on the default branch: GitHub starts a workflow for an
+issue, a comment or a schedule only from there.
+
+GitHub closes an issue, and links it to its pull request, only when the pull request reaches
+the default branch. So an issue built on a staging branch stays open and `in-progress` until
+it is released or someone closes it, and the workflows read the issue from `Closes #N` in the
+pull request's text.
 
 ## Public repositories
 

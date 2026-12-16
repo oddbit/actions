@@ -134,18 +134,24 @@ jobs:
           echo ".design/" >> .git/info/exclude
           issues=$(gh pr view "$PR" --repo "$REPO" --json closingIssuesReferences \
             --jq '[.closingIssuesReferences[].number] | join(" ")' || true)
+          # GitHub links a pull request to the issue it closes only when it targets the default
+          # branch. For one that goes to another branch, the issue is read from its text.
+          if [[ -z "$issues" ]]; then
+            issues=$(gh pr view "$PR" --repo "$REPO" --json body --jq '.body' \
+              | grep -oiE '(close[sd]?|fix(e[sd])?|resolve[sd]?):? +#[0-9]+' | grep -oE '[0-9]+' | sort -un | tr '\n' ' ' || true)
+          fi
           # shellcheck disable=SC2086 # a list of numbers
           bash "$SCRIPTS/attachments.sh" .design "$PR" $issues || true
 
       # The production build of this commit on localhost, for the browser check: the project's
       # composite action .github/agent/site/action.yml installs, builds and starts it, and
-      # says where it runs. Taken from main, like the prompt, so the pull request cannot change
+      # says where it runs. Taken from the pull request's base branch, like the prompt, so the pull request cannot change
       # what runs here. A build that fails does not stop the review: Claude reviews the code
       # and reports the build error.
-      - name: Take the project's build from main
+      - name: Take the project's build from the base branch
         run: |
           mkdir -p .agent-tmp/site
-          git show "origin/main:.github/agent/site/action.yml" > .agent-tmp/site/action.yml
+          git show "origin/$BASE:.github/agent/site/action.yml" > .agent-tmp/site/action.yml
       - name: Build and start the app
         id: site
         continue-on-error: true
@@ -173,12 +179,12 @@ jobs:
           }
           JSON
 
-      - name: Load the prompt from main
+      - name: Load the prompt from the base branch
         id: files
         run: |
           {
             echo "prompt<<AGENT_PROMPT_EOF"
-            git show "origin/main:.github/agent/review-prompt.md"
+            git show "origin/$BASE:.github/agent/review-prompt.md"
             echo "AGENT_PROMPT_EOF"
           } >> "$GITHUB_OUTPUT"
 
