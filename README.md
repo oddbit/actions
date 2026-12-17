@@ -71,7 +71,7 @@ Set both as organisation secrets, so a new project needs no secret of its own.
 
 `accepted`, `ready`, `needs-info`, `needs-decision`, `blocked`, `no-agent`, `in-progress`,
 `priority`, `triage-pending`, `claude-pr`, `feedback-pending`, `ci-fix-1`, `ci-fix-2`,
-`ci-fix-stopped`, `merge-conflict`, `review`, `no-review`, `not-an-issue` with `close-non-issues`, and
+`ci-fix-stopped`, `feedback-resuming`, `merge-conflict`, `review`, `no-review`, `not-an-issue` with `close-non-issues`, and
 `duplicate` with `close-duplicates`.
 
 ## A staging branch
@@ -124,16 +124,18 @@ requests from forks.
 When a pull request is merged, the queue looks for agent pull requests that now conflict with
 their base branch, and starts feedback on each. It looks on every other run too, so one that
 was in conflict from the start is also found. A queue run waits for the build that is busy.
+After a usage limit, the queue hands all postponed pull requests back to feedback at once.
 
 | Conflict | What happens |
 |---|---|
 | Trivial: both sides only add something and clearly do not contradict each other, or a lockfile | Claude merges the base branch, runs the checks, pushes, and comments on how it resolved each file. |
 | Anything else, or any doubt | Claude pushes nothing. It explains the conflict on the pull request, suggests a resolution and mentions the assignees. |
 
-One conflict of the second kind makes the whole pull request wait, with the label
-`merge-conflict`. Reply "go ahead", or say what should be different, and Claude does the merge
-that way. Until someone replies it is not started on that conflict again. The label comes off
-by itself when the conflict is gone.
+One conflict of the second kind makes the whole pull request wait. Reply "go ahead", or say
+what should be different, and Claude does the merge that way. A comment, a review or a reply
+on a line all count; in a public repository only from an owner, a member or a collaborator.
+Until someone writes after Claude's explanation, Claude is not started on that conflict again.
+The label `merge-conflict` shows that a conflict is not resolved, and comes off by itself.
 
 A lockfile is regenerated, never edited, so that needs the project's command in feedback's
 `tools`, for example `Bash(pnpm install --lockfile-only)`. Without it a person decides.

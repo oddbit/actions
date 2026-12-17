@@ -16,7 +16,8 @@ name: Agent queue
 #   Agent PR        an open PR whose author is claude[bot]. Counted by author, never by label.
 #   Throttle        the variable MAX_AGENT_PRS, and one run at a time.
 #   Conflicts       every run also starts agent-feedback.yml on the agent PRs that conflict
-#                   with their base branch (scripts/conflicts.sh), whatever else it does.
+#                   with their base branch and do not wait for a person
+#                   (scripts/conflicts.sh), whatever else it does.
 #
 # It is started by events, not by polling: agent-kick.yml dispatches it when an issue becomes
 # eligible, an agent PR closes or any PR is merged, and a run that opened a PR dispatches the
@@ -74,7 +75,7 @@ jobs:
     permissions:
       contents: read
       issues: write # label the chosen issue
-      pull-requests: write # take merge-conflict off a PR whose conflict is gone
+      pull-requests: write # relabel the PRs it hands over
       actions: write # start the feedback workflow
     outputs:
       mode: ${{ steps.select.outputs.mode }}
@@ -101,17 +102,28 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      # Feedback a usage limit postponed goes first, and then this run stops. The feedback
-      # workflow does the work, in that PR's own concurrency group. It also takes the label
-      # off: the label is how it tells this start from one for a conflict (below).
-      - name: Hand a feedback-pending PR to the feedback workflow
+      # Feedback a usage limit postponed goes first, all of it at once, and then this run
+      # stops. The feedback workflow does the work, in each PR's own concurrency group.
+      # feedback-pending comes off here, so the next queue run does not hand the PR over
+      # again; feedback-resuming tells the feedback run why it was started, and it takes
+      # that off.
+      - name: Hand the feedback-pending PRs to the feedback workflow
         if: steps.select.outputs.mode == 'feedback'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          PR: ${{ steps.select.outputs.pr }}
+          PRS: ${{ steps.select.outputs.prs }}
         run: |
-          gh workflow run agent-feedback.yml --repo "$REPO" --ref "${GITHUB_REF_NAME}" -f pr="$PR"
+          for pr in $PRS; do
+            gh api -X POST "repos/$REPO/issues/$pr/labels" -f "labels[]=feedback-resuming" --silent
+            gh api -X DELETE "repos/$REPO/issues/$pr/labels/feedback-pending" --silent || true
+            if ! gh workflow run agent-feedback.yml --repo "$REPO" --ref "${GITHUB_REF_NAME}" -f pr="$pr"; then
+              # Not started: back to how it was, for the next queue run.
+              gh api -X POST "repos/$REPO/issues/$pr/labels" -f "labels[]=feedback-pending" --silent
+              gh api -X DELETE "repos/$REPO/issues/$pr/labels/feedback-resuming" --silent || true
+              exit 1
+            fi
+          done
 
       - name: Label the issue in-progress
         if: steps.select.outputs.mode == 'issue'
@@ -121,10 +133,21 @@ jobs:
           ISSUE: ${{ steps.select.outputs.issue }}
         run: gh api -X POST "repos/$REPO/issues/$ISSUE/labels" -f "labels[]=in-progress" --silent
 
-      # Beside the decision above, not instead of it: the feedback runs have their own
-      # concurrency groups. A failure here must not keep the chosen issue from being built.
+  # A job of its own, beside the decision above: the feedback runs have their own concurrency
+  # groups, and a slow answer from GitHub here must not hold up or stop the build.
+  conflicts:
+    name: Merge conflicts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write # take merge-conflict off a PR whose conflict is gone
+      actions: write # start the feedback workflow
+    steps:
+      - id: scripts
+        uses: oddbit/actions/scripts@main
+
       - name: Start feedback on agent PRs with a merge conflict
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

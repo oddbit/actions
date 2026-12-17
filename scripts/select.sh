@@ -7,7 +7,7 @@
 # What the agent queue does next. Reads only; the workflow acts on the answer.
 #
 # Prints key=value lines (the workflow appends them to $GITHUB_OUTPUT):
-#   mode=feedback  pr=<n>                                  an agent PR is waiting for a feedback run
+#   mode=feedback  prs=<n n ...>                           agent PRs are waiting for a feedback run
 #   mode=issue     issue=<n> milestone=<n|> assignee=<login>   the next accepted issue
 #   mode=none      reason=<text>                           nothing to start
 #
@@ -30,10 +30,10 @@ agent_prs=$(gh api "repos/$REPO/pulls?state=open&per_page=100" --paginate \
   --jq '.[] | select(.user.login == env.AGENT_LOGIN) | {number, labels: [.labels[].name]}' | jq -s .)
 
 # 1. Feedback that a usage limit postponed comes first.
-pending=$(jq -r '[.[] | select(.labels | index("feedback-pending")) | .number] | min // empty' <<<"$agent_prs")
+pending=$(jq -r '[.[] | select(.labels | index("feedback-pending")) | .number] | sort | join(" ")' <<<"$agent_prs")
 if [[ -n "$pending" ]]; then
   echo "mode=feedback"
-  echo "pr=$pending"
+  echo "prs=$pending"
   exit 0
 fi
 
