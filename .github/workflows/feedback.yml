@@ -9,7 +9,12 @@ name: Agent feedback
 #
 #   Agent PR   an open PR whose author is claude[bot]. PRs by people never count.
 #   Triggers   a person submits a review, a person comments on the conversation, CI fails,
-#              or the queue hands over a PR labeled feedback-pending (workflow_dispatch).
+#              or the queue hands over a PR (workflow_dispatch): one labeled
+#              feedback-pending, or one that conflicts with its base branch.
+#   Conflicts  every run looks for one. Claude resolves a conflict by itself only when it is
+#              trivial (both sides only add, or a lockfile). Anything else it explains on the
+#              PR, and a person's reply decides. Until then the PR has the label
+#              merge-conflict, and the queue does not start it again.
 #
 # One run per review: GitHub wraps every inline comment in a review (a single comment and a
 # reply in a thread are each a review of their own, a batch is one review), so
@@ -30,7 +35,8 @@ on:
       tools:
         description: >-
           The project's own commands Claude may run, as one --allowedTools list, for example
-          "Bash(yarn lint),Bash(yarn build)". Git and gh commands are added here.
+          "Bash(yarn lint),Bash(yarn build)". Git and gh commands are added here. With the
+          command that regenerates the lockfile, Claude can resolve a conflict in it.
         type: string
         required: true
       settings:
@@ -96,6 +102,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           EVENT: ${{ github.event_name }}
+          ACTOR: ${{ github.actor }}
+          PUBLIC: ${{ inputs.public }}
           PR_NUMBER: ${{ github.event.inputs.pr || github.event.pull_request.number || github.event.issue.number || github.event.workflow_run.pull_requests[0].number }}
           REVIEW_ID: ${{ github.event.review.id }}
           REVIEW_STATE: ${{ github.event.review.state }}
@@ -113,6 +121,20 @@ jobs:
             exit 0
           }
 
+          # Did a person write on the pull request in the last 100 minutes? That is longer than
+          # one run can take plus the time a second one can wait for it.
+          person_wrote() {
+            local since
+            since=$(jq -nr 'now - 6000 | floor | todate')
+            {
+              gh api "repos/$REPO/issues/$pr/comments?since=$since&per_page=100" --paginate
+              gh api "repos/$REPO/pulls/$pr/reviews?per_page=100" --paginate
+            } | jq -se --arg since "$since" --arg public "$PUBLIC" 'add // [] | any(
+                .user.type != "Bot"
+                and (.submitted_at // .updated_at // "") >= $since
+                and ($public != "true" or (.author_association | IN("OWNER", "MEMBER", "COLLABORATOR"))))' >/dev/null
+          }
+
           pr="$PR_NUMBER"
           if [[ -z "$pr" && "$EVENT" == "workflow_run" ]]; then
             pr=$(gh api "repos/$REPO/pulls?state=open&head=${REPO%/*}:$CI_BRANCH" --jq '.[0].number // empty')
@@ -125,6 +147,18 @@ jobs:
           [[ "$(jq -r '.head.repo.full_name' <<<"$info")" == "$REPO" ]] || skip "#$pr is from a fork"
           has() { jq -e --arg l "$1" '.labels | any(.name == $l)' <<<"$info" >/dev/null; }
 
+          # Does it conflict with its base branch? GitHub works that out only when asked, and
+          # answers null until then.
+          mergeable=$(jq -r '.mergeable' <<<"$info")
+          for ((try = 1; try <= 10; try++)); do
+            [[ "$mergeable" == "null" ]] || break
+            sleep 3
+            mergeable=$(gh api "repos/$REPO/pulls/$pr" --jq '.mergeable')
+          done
+          conflict=no
+          [[ "$mergeable" != "false" ]] || conflict=yes
+
+          person=true # a person started this run
           ci_label=""
           case "$EVENT" in
             pull_request_review)
@@ -139,9 +173,27 @@ jobs:
               trigger="A person commented on the pull request's conversation."
               ;;
             workflow_dispatch)
-              trigger="A run on this pull request was cut short by a usage limit earlier. Handle whatever is open now. If your last run was an implementation that never reached its final summary comment, finish that implementation first: read the issue the pull request closes and the pull request's 'What is left'."
+              [[ "$ACTOR" != "github-actions[bot]" ]] || person=false
+              if [[ "$person" == "false" ]] && ! has feedback-pending; then
+                # The queue saw a conflict. An earlier run may have dealt with it since, and
+                # then there is nothing to do. Unless this run took the place of a person's
+                # comment that was waiting for that earlier run: GitHub keeps only one waiting.
+                if [[ "$conflict" == "yes" ]] && ! has merge-conflict; then
+                  trigger="The pull request conflicts with its base branch."
+                elif person_wrote; then
+                  person=true
+                  trigger="A person wrote on the pull request while another run was busy with it. Handle whatever is open now."
+                elif [[ "$conflict" == "yes" ]]; then
+                  skip "the conflict of #$pr waits for a person"
+                else
+                  skip "#$pr does not conflict with its base branch (mergeable: $mergeable)"
+                fi
+              else
+                trigger="A run on this pull request was cut short by a usage limit earlier. Handle whatever is open now. If your last run was an implementation that never reached its final summary comment, finish that implementation first: read the issue the pull request closes and the pull request's 'What is left'."
+              fi
               ;;
             workflow_run)
+              person=false
               [[ "$(jq -r '.head.sha' <<<"$info")" == "$CI_SHA" ]] || skip "CI failed on a commit that is no longer the head of #$pr"
               # At most MAX_CI_FIXES automatic attempts in a row. A person's review or
               # comment resets the count (below).
@@ -164,11 +216,18 @@ jobs:
               ;;
           esac
 
-          if [[ "$EVENT" != "workflow_run" ]]; then
+          if [[ "$EVENT" != "workflow_run" ]] && { [[ "$person" == "true" ]] || has feedback-pending; }; then
             # A person responded (or the queue resumes): CI fix attempts count from zero again.
             for l in $(jq -r '.labels[].name | select(startswith("ci-fix-"))' <<<"$info"); do unlabel "$l"; done
           fi
           unlabel feedback-pending
+
+          # A conflict that waits for a person, and no person started this run: it keeps waiting.
+          if [[ "$conflict" == "yes" ]] && has merge-conflict && [[ "$person" == "false" ]]; then
+            conflict=waiting
+          else
+            unlabel merge-conflict
+          fi
 
           {
             echo "run=true"
@@ -176,6 +235,10 @@ jobs:
             echo "branch=$(jq -r '.head.ref' <<<"$info")"
             echo "base=$(jq -r '.base.ref' <<<"$info")"
             echo "ci_label=$ci_label"
+            echo "conflict=$conflict"
+            echo "explained=$(has merge-conflict && echo true || echo false)"
+            echo "assignees=$(jq -r '[.assignees[].login | "@" + .] | join(" ")' <<<"$info")"
+            echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
             echo "trigger=$trigger"
           } >> "$GITHUB_OUTPUT"
 
@@ -202,6 +265,18 @@ jobs:
             [[ -z "$key" ]] || git config --local --unset-all "$key"
           done <<<"$keys"
           git config --local --unset-all 'http.https://github.com/.extraheader' || true
+
+      # What a conflict is measured against. The checkout has the base branch, so merging it
+      # needs no fetch. diff3 puts the common ancestor between the two sides of a conflict:
+      # empty there means that both sides only added something.
+      - name: Prepare for a merge of the base branch
+        id: base
+        if: steps.gate.outputs.run == 'true'
+        env:
+          BASE: ${{ steps.gate.outputs.base }}
+        run: |
+          git config --local merge.conflictStyle diff3
+          echo "sha=$(git rev-parse "origin/$BASE")" >> "$GITHUB_OUTPUT"
 
       - name: Scratch directory for message files
         if: steps.gate.outputs.run == 'true'
@@ -291,6 +366,8 @@ jobs:
             BRANCH: ${{ steps.gate.outputs.branch }}
             BASE BRANCH: ${{ steps.gate.outputs.base }}
             WHAT STARTED THIS RUN: ${{ steps.gate.outputs.trigger }}
+            CONFLICT WITH THE BASE BRANCH: ${{ steps.gate.outputs.conflict }}
+            ASSIGNEES: ${{ steps.gate.outputs.assignees }}
 
             SKILLS: the superpowers plugin is installed. Nobody reads or answers during this run,
             so never ask a question and wait, and never start a skill's interactive steps. Its
@@ -302,10 +379,54 @@ jobs:
               that something is fixed.
             Where a skill and the instructions below disagree, the instructions below win.
 
+            MERGE CONFLICT: this part holds only when CONFLICT WITH THE BASE BRANCH above is
+            `yes`, and then it wins over the instructions below. With `no` there is none, and
+            with `waiting` it waits for a person's decision: leave it alone, say nothing about
+            it, and handle the rest.
+            Deal with the conflict first, then with any other open feedback.
+            1. Read the conversation for an earlier comment of yours about this conflict, and
+               for what people answered to it. In a public repository only an answer by an
+               owner, a member or a collaborator counts (`authorAssociation`).
+            2. Run exactly `git merge --no-edit origin/${{ steps.gate.outputs.base }}`. Between
+               the two sides of each conflict, git shows what was there before (after
+               `|||||||`). Find out what each side wanted: `git log` and `git show` for the
+               base branch's commits, `gh pr view` for their pull requests.
+            3. Judge every conflict. It is trivial only if it is one of these:
+               - Both sides only add something, at the same place or in the same line, nothing
+                 that was there before is changed or removed by either, and the additions
+                 clearly do not contradict or repeat each other. Keep both.
+               - A lockfile, when the manifest it belongs to has no conflict that is not
+                 trivial. Take the base branch's version with
+                 `git checkout --theirs -- <file>` and regenerate it with the project's
+                 command. Never edit it by hand. If no such command is allowed in this run, it
+                 is not trivial.
+               Everything else is not trivial: the two sides changed the same thing in
+               different ways, one changed what the other deleted or moved, or the right
+               result is in neither side (a count or a total, for example). If you have to
+               weigh it, it is not trivial. A conflict that a person decided in the
+               conversation counts as decided: do what they said.
+            4. All trivial or decided: resolve them and change nothing else. Look also at what
+               git merged without a conflict, where the two sides meet. Run the checks the
+               instructions below ask for. A check that cannot find a dependency the merge
+               added is not a failure of the merge: it is not installed in this run, so say
+               so and leave it to CI. Then `git add` the files, `git commit --no-edit`, and
+               push. The merge brings in whatever the base branch has, files you may not edit
+               yourself included. Comment on the pull request: each file that had a conflict,
+               and how you resolved it.
+            5. Any conflict that is neither, or checks that fail because of the merge: run
+               `git merge --abort` and push nothing of the merge, not even its trivial part.
+               Comment on the pull request, starting with the people in ASSIGNEES. For each
+               conflict that needs a decision: the file and place, what each side does and in
+               which pull request, and the resolution you suggest. If a check failed, say
+               which and why. End with: reply "go ahead" to have it merged as suggested, or
+               say what should be different. If your earlier comment already says all this and
+               nobody decided since, do not repeat it.
+
             ${{ steps.files.outputs.prompt }}
           settings: ${{ inputs.settings }}
           # A strict list, as in queue.yml. On top of it: read CI logs, reply in this
-          # PR's threads, and merge the branch's own remote if it moved during the run.
+          # PR's threads, merge the branch's own remote if it moved during the run, and merge
+          # the base branch (`--theirs` is the base branch's side of a conflict).
           claude_args: |
             --model opus
             --max-turns 80
@@ -313,7 +434,7 @@ jobs:
             --allowedTools "Skill"
             --add-dir /home/runner/.claude/plugins
             --allowedTools "${{ inputs.tools }}"
-            --allowedTools "Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git mv *),Bash(git rm *),Bash(git commit *),Bash(git push origin HEAD),Bash(git pull --no-rebase --no-edit origin ${{ steps.gate.outputs.branch }})"
+            --allowedTools "Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *),Bash(git add *),Bash(git mv *),Bash(git rm *),Bash(git commit *),Bash(git push origin HEAD),Bash(git pull --no-rebase --no-edit origin ${{ steps.gate.outputs.branch }}),Bash(git merge --no-edit origin/${{ steps.gate.outputs.base }}),Bash(git merge --abort),Bash(git checkout --theirs -- *)"
             --allowedTools "Bash(gh issue view *),Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr comment *),Bash(gh pr checks *),Bash(gh run view *),Bash(gh run list *),Bash(gh api repos/${{ github.repository }}/pulls/${{ steps.gate.outputs.pr }}/comments*),Bash(gh api repos/${{ github.repository }}/pulls/${{ steps.gate.outputs.pr }}/reviews*)"
 
       - name: What the run did
@@ -332,10 +453,16 @@ jobs:
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           SCRIPTS: ${{ steps.scripts.outputs.dir }}
+          BRANCH: ${{ steps.gate.outputs.branch }}
+          BASE: ${{ steps.gate.outputs.base }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+          CONFLICT: ${{ steps.gate.outputs.conflict }}
+          EXPLAINED: ${{ steps.gate.outputs.explained }}
+          ASSIGNEES: ${{ steps.gate.outputs.assignees }}
+          STARTED: ${{ steps.gate.outputs.started }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          [[ "$CLAUDE_OUTCOME" != "success" ]] || exit 0
-
-          if bash "$SCRIPTS/usage-limit.sh" "$EXECUTION_FILE"; then
+          if [[ "$CLAUDE_OUTCOME" != "success" ]] && bash "$SCRIPTS/usage-limit.sh" "$EXECUTION_FILE"; then
             # Usage limit: post nothing. The queue picks the PR up again later, and a CI fix
             # that never ran does not count as an attempt.
             gh api -X POST "repos/$REPO/issues/$PR/labels" -f "labels[]=feedback-pending" --silent
@@ -346,6 +473,34 @@ jobs:
             echo "Usage limit reached. #$PR is labeled feedback-pending for the queue." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+
+          # Was the conflict resolved? Read from GitHub, not from what Claude says: the branch
+          # there has the base branch's commit, or it has not. If not, the pull request waits
+          # for a person, and somebody must have told them.
+          if [[ "$CONFLICT" == "yes" ]]; then
+            behind=""
+            if [[ -n "$BASE_SHA" ]]; then
+              behind=$(gh api "repos/$REPO/compare/$BASE_SHA...$BRANCH" --jq '.behind_by' || true)
+            fi
+            if [[ "$behind" == "0" ]]; then
+              echo "The conflict with \`$BASE\` is resolved." >> "$GITHUB_STEP_SUMMARY"
+            else
+              gh api -X POST "repos/$REPO/issues/$PR/labels" -f "labels[]=merge-conflict" --silent
+              echo "The conflict with \`$BASE\` waits for a person." >> "$GITHUB_STEP_SUMMARY"
+              # A conflict that was explained before needs no second comment after a clean run.
+              if [[ "$EXPLAINED" == "true" && "$CLAUDE_OUTCOME" == "success" ]]; then
+                said=before
+              else
+                said=$(gh api "repos/$REPO/issues/$PR/comments?since=$STARTED&per_page=100" --paginate \
+                  --jq '.[] | select(.user.login == env.AGENT_LOGIN) | .id')
+              fi
+              if [[ -z "$said" ]]; then
+                gh pr comment "$PR" --repo "$REPO" --body "${ASSIGNEES:+$ASSIGNEES }this pull request conflicts with \`$BASE\`, and the agent run did not resolve it ($RUN_URL). Comment here to have the agent try again, or merge \`$BASE\` into the branch by hand."
+              fi
+            fi
+          fi
+
+          [[ "$CLAUDE_OUTCOME" != "success" ]] || exit 0
 
           echo "::error::The Claude run did not finish cleanly (max turns, a timeout or an error). See the step above."
           exit 1

@@ -44,4 +44,6 @@ jobs:
     with:
       # For a public repository, where anyone can comment:
       # public: true
+      # The command that regenerates the lockfile lets Claude resolve a merge conflict in it,
+      # for example Bash(pnpm install --lockfile-only). Leave it out and a person does that.
       tools: "Bash(yarn lint),Bash(yarn lint --fix),Bash(yarn tsc --noEmit),Bash(yarn build),Bash(yarn eslint *)"
