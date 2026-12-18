@@ -124,12 +124,14 @@ fi
 # closing line of an earlier comment, no rule above it and no blank lines.
 own_text() {
   awk -v marker="$MARKER" '
+    # The whole closing line and nothing else: a line Claude wrote that only starts or
+    # ends like one stays.
     function closing(l) {
-      return l ~ /triage runs again by itself\.$/ \
+      return l ~ /^(`accepted` is set, but the agent does not start until this issue is `ready`\. )?Answer in a comment or edit the issue, and triage runs again by itself\.$/ \
         || l ~ /^Add the label `accepted` to hand this issue to the agent\.$/ \
         || l ~ /^This issue is `accepted` and `ready`: the agent queue picks it up\.$/ \
-        || l ~ /^Closed as a duplicate of #[0-9]+, where this is followed\./ \
-        || l ~ /^Closed, since nothing here needs changing in this project\./
+        || l ~ /^Closed as a duplicate of #[0-9]+, where this is followed\. If it is not the same thing, reply with what differs and a maintainer will reopen the issue\.$/ \
+        || l ~ /^Closed, since nothing here needs changing in this project\. If that is wrong, reply with what is missing from the explanation above and a maintainer will reopen the issue\.$/
     }
     { sub(/\r$/, ""); t = $0; gsub(/^[ \t]+|[ \t]+$/, "", t) }
     t == marker { next }
@@ -137,8 +139,10 @@ own_text() {
     END {
       while (n > 0) {
         if (trimmed[n] == "") { n--; continue }
-        if (closing(trimmed[n])) {
-          n--
+        # A closing line Claude wrapped takes two lines.
+        wrapped = n > 1 && trimmed[n - 1] != "" && closing(trimmed[n - 1] " " trimmed[n])
+        if (closing(trimmed[n]) || wrapped) {
+          n -= wrapped ? 2 : 1
           while (n > 0 && trimmed[n] == "") n--
           if (n > 0 && trimmed[n] ~ /^(---+|\*\*\*+|___+)$/) n--
           continue
