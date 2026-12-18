@@ -104,6 +104,14 @@ jobs:
       - id: scripts
         uses: oddbit/actions/scripts@main
 
+      # A project sets no label up: any missing one is made here (scripts/labels.sh).
+      - name: Make the labels the agent uses, where they are missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/labels.sh" || true
+
       - name: Decide which issues to triage
         id: plan
         env:
@@ -124,6 +132,15 @@ jobs:
             cat "$GITHUB_OUTPUT"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+
+      # The daily limit kept an issue from starting. The sweep takes what is labeled
+      # triage-pending, whatever verdict or mark the issue already has.
+      - name: Leave a postponed issue for the sweep
+        if: steps.plan.outputs.postponed != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ steps.plan.outputs.postponed }}
+        run: gh api -X POST "repos/$REPO/issues/$ISSUE/labels" -f "labels[]=triage-pending" --silent || true
 
       # `accepted` landed on an issue whose questions are open. Nothing new to judge, so
       # Claude is not started: say why the queue will not take it yet.
@@ -223,11 +240,14 @@ jobs:
             echo "AGENT_PROMPT_EOF"
           } >> "$GITHUB_OUTPUT"
 
+      # Each try has its own time limit, so one that hangs ends as a failed step, which the
+      # steps below handle, and not as a job that ran out of time, which nothing reports.
       - name: Claude triages the issue
         id: claude
-        continue-on-error: true # the next step decides what a failure means
+        continue-on-error: true # the next steps decide what a failure means
+        timeout-minutes: 8
         uses: anthropics/claude-code-action@v1
-        with:
+        with: &claude
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # The action lets no bot start a run unless it is named here.
           allowed_bots: "github-actions[bot]"
@@ -304,19 +324,50 @@ jobs:
             --add-dir /home/runner/.claude/plugins
             --allowedTools "Bash(gh issue view *),Bash(gh issue list *),Bash(gh pr view *),Bash(gh pr list *),Bash(git log *),Bash(git show *),Bash(git diff *)"
 
-      - name: What the run did
-        if: always()
-        env:
-          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
-          SCRIPTS: ${{ steps.scripts.outputs.dir }}
-        run: bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" || true
-
-      - name: Apply the verdict
-        if: always()
+      # A run can end without a verdict: Claude stopped early, or the run broke. It gets one
+      # more try, here in the same job, so nothing can start it over and over. Not after a
+      # usage limit: then the next try would hit it too.
+      - name: Whether to try once more
+        id: again
         env:
           GH_TOKEN: ${{ github.token }}
           CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          CLOSE_NON_ISSUES: ${{ inputs.close-non-issues }}
+          CLOSE_DUPLICATES: ${{ inputs.close-duplicates }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: |
+          bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" || true
+          # A verdict the apply script would refuse is as good as none.
+          if [[ "$CLAUDE_OUTCOME" == "success" ]] && bash "$SCRIPTS/triage-apply.sh" check 2>/dev/null; then exit 0; fi
+          if [[ "$CLAUDE_OUTCOME" != "success" ]] && bash "$SCRIPTS/usage-limit.sh" "$EXECUTION_FILE"; then exit 0; fi
+          rm -f .agent-tmp/verdict .agent-tmp/comment.md
+          echo "retry=true" >> "$GITHUB_OUTPUT"
+          echo "::warning::The first try gave no verdict for #$ISSUE. Trying once more."
+
+      - name: Claude triages the issue, second try
+        id: claude2
+        if: steps.again.outputs.retry == 'true'
+        continue-on-error: true
+        timeout-minutes: 8
+        uses: anthropics/claude-code-action@v1
+        with: *claude
+
+      - name: What the second try did
+        if: always() && steps.again.outputs.retry == 'true'
+        env:
+          EXECUTION_FILE: ${{ steps.claude2.outputs.execution_file }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" "Claude run, second try" || true
+
+      - name: Apply the verdict
+        id: apply
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Of the second try, if there was one.
+          CLAUDE_OUTCOME: ${{ steps.again.outputs.retry == 'true' && steps.claude2.outcome || steps.claude.outcome }}
+          EXECUTION_FILE: ${{ steps.again.outputs.retry == 'true' && steps.claude2.outputs.execution_file || steps.claude.outputs.execution_file }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
           CLOSE_NON_ISSUES: ${{ inputs.close-non-issues }}
           CLOSE_DUPLICATES: ${{ inputs.close-duplicates }}
@@ -335,9 +386,22 @@ jobs:
           fi
 
           result=$(bash "$SCRIPTS/triage-apply.sh")
+          # From here on the issue has its verdict: what fails below is not a failed triage.
+          echo "delivered=true" >> "$GITHUB_OUTPUT"
+          bash "$SCRIPTS/run-failed.sh" triage "$ISSUE" clear
           echo "#$ISSUE: $(tr -s '[:space:]' ' ' < .agent-tmp/verdict)" >> "$GITHUB_STEP_SUMMARY"
 
           # Labels set with this token start no workflow, so the queue is started here.
           if [[ "$result" == "queue=true" ]]; then
             gh workflow run agent-queue.yml --repo "$REPO" --ref "${DEFAULT_BRANCH:-main}"
           fi
+
+      # Both tries failed, or the job broke somewhere else: say so on the issue and mark it,
+      # so nobody waits and the daily sweep does not start it again (scripts/run-failed.sh).
+      - name: Say that triage failed
+        if: failure() && steps.scripts.outputs.dir != '' && steps.apply.outputs.delivered != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/run-failed.sh" triage "$ISSUE" || true

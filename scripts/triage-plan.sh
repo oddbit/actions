@@ -10,11 +10,15 @@
 #   issues=<JSON array>   issues Claude triages in this run, accepted ones first
 #   held=<n|>             an issue that just got `accepted` while its questions are still open
 #   nudge=<JSON array>    issues whose questions have had no answer for NUDGE_DAYS (schedule only)
+#   postponed=<n>         an issue the daily limit kept from starting: the workflow labels it
+#                         triage-pending, which is what makes the sweep take it
 #   reason=<text>         why, for the run summary
 #
 # One issue (ISSUE set: an event on it, or a person asked for it) or a sweep of all open
 # issues (ISSUE empty: the schedule, or a person). SWEEP=untriaged takes the issues triage has
 # no verdict on yet and the ones a usage limit postponed, SWEEP=all takes every one again.
+# An issue labeled triage-failed is left out of the first kind: triage failed on it twice, and
+# a sweep that took it again every day would fail on it every day. A person starts it again.
 #
 # Never triaged: a closed issue, one labeled in-progress or no-agent, one an open PR closes.
 # From then on the conversation belongs to the pull request.
@@ -45,6 +49,7 @@ if ((MAX_PER_DAY > 0)) && [[ "$EVENT" == "issues" || "$EVENT" == "issue_comment"
     echo "issues=[]"
     echo "held="
     echo "nudge=[]"
+    echo "postponed=$ISSUE"
     echo "reason=$runs triage runs today, the limit is $MAX_PER_DAY. The daily sweep takes #$ISSUE"
     exit 0
   fi
@@ -102,7 +107,8 @@ jq -r --arg issue "$ISSUE" --arg event "$EVENT" --arg action "$ACTION" --arg swe
     else
       ($all | map(select(workable))) as $open
       | ($open
-          | map(select($sweep == "all" or has("triage-pending") or (triaged | not)))
+          | map(select($sweep == "all" or has("triage-pending")
+              or ((triaged | not) and (has("triage-failed") | not))))
           | sort_by([(if has("accepted") then 0 else 1 end), .number])
           | map(.number) | .[:$max]) as $issues
       | ((now - $days * 86400) | todate) as $cutoff

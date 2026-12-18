@@ -67,12 +67,16 @@ Callers pass `secrets: inherit`.
 
 Set both as organisation secrets, so a new project needs no secret of its own.
 
-## Labels a project needs
+## Labels
 
-`accepted`, `ready`, `needs-info`, `needs-decision`, `blocked`, `no-agent`, `in-progress`,
-`priority`, `triage-pending`, `claude-pr`, `feedback-pending`, `ci-fix-1`, `ci-fix-2`,
-`ci-fix-stopped`, `feedback-resuming`, `merge-conflict`, `review`, `no-review`, `not-an-issue` with `close-non-issues`, and
-`duplicate` with `close-duplicates`.
+A project sets no label up. Each of the workflows first makes the labels that are missing in
+the repository it runs in (`scripts/labels.sh`), and leaves the ones that exist as they are.
+
+People put these on by hand: `accepted`, `blocked`, `no-agent`, `priority`, `review` and
+`no-review`. The workflows set the rest: `ready`, `needs-info`, `needs-decision`,
+`in-progress`, `triage-pending`, `claude-pr`, `feedback-pending`, `feedback-resuming`,
+`ci-fix-1`, `ci-fix-2`, `ci-fix-stopped`, `merge-conflict`, `triage-failed`, `review-failed`,
+`feedback-failed`, `not-an-issue` and `duplicate`.
 
 ## A staging branch
 
@@ -118,6 +122,26 @@ collaborator starts Claude on its pull request.
 Nothing is built without a person: the queue takes an issue only when it has the label
 `accepted`, and only people with triage access can set labels. The review skips pull
 requests from forks.
+
+## When a run fails
+
+A run that fails says so where people wait for it, and is not started over and over.
+
+- **Triage and review** try once more within the same run when Claude ended without a verdict
+  or a review. Not after a usage limit, which has its own way back. Each try has a time limit
+  of its own (8 minutes in triage, 15 in review), so a try that hangs counts as failed.
+- **If the run still failed**, or failed anywhere else, the issue or pull request gets a comment
+  with the run and the label `triage-failed`, `review-failed` or `feedback-failed`. From
+  then on a person starts it again: a comment or an edit on the issue for triage, the label
+  `review` for a review, a reply on the pull request for feedback. The daily triage sweep
+  leaves an issue with `triage-failed` alone.
+- **Feedback** is not repeated by itself: it may have pushed or answered before it failed.
+- **A cause outside the issue** (an expired token, an outage) marks every issue it hit. Once
+  it is fixed, a triage sweep of `all` from the Actions tab takes them again.
+- **The next run that works** takes the label off.
+
+The run's summary shows the last thing Claude said, which is where a run that ended without
+its result says why.
 
 ## Merge conflicts
 

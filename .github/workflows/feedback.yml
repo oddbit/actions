@@ -235,6 +235,15 @@ jobs:
             echo "trigger=$trigger"
           } >> "$GITHUB_OUTPUT"
 
+      # A project sets no label up: any missing one is made here (scripts/labels.sh).
+      - name: Make the labels the agent uses, where they are missing
+        if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/labels.sh" || true
+
       # The branch itself at its latest commit, developers' pushes included. Not the merge
       # commit a pull_request_review event would check out by default.
       - uses: actions/checkout@v7
@@ -453,6 +462,7 @@ jobs:
         run: bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" || true
 
       - name: Finish up
+        id: finish
         if: always() && steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -496,6 +506,7 @@ jobs:
             else
               gh api -X POST "repos/$REPO/issues/$PR/labels" -f "labels[]=merge-conflict" --silent
               echo "The conflict with \`$BASE\` waits for a person." >> "$GITHUB_STEP_SUMMARY"
+              echo "conflict_waits=true" >> "$GITHUB_OUTPUT"
               said=$(gh api "repos/$REPO/issues/$PR/comments?since=$STARTED&per_page=100" --paginate \
                 --jq '.[] | select((.user.login == env.AGENT_LOGIN or .user.login == "github-actions[bot]")
                   and .created_at >= env.STARTED and (.body | contains("<!-- agent-conflict -->"))) | .id')
@@ -506,7 +517,23 @@ jobs:
             fi
           fi
 
-          [[ "$CLAUDE_OUTCOME" != "success" ]] || exit 0
+          if [[ "$CLAUDE_OUTCOME" == "success" ]]; then
+            bash "$SCRIPTS/run-failed.sh" feedback "$PR" clear
+            exit 0
+          fi
 
           echo "::error::The Claude run did not finish cleanly (max turns, a timeout or an error). See the step above."
           exit 1
+
+      # The run failed: say so on the pull request and mark it, so nobody waits for an answer
+      # that is not coming (scripts/run-failed.sh). It is not repeated by itself, since it may
+      # have pushed or answered already. A conflict that stays has its own comment, from the
+      # step above.
+      - name: Say that the run failed
+        if: failure() && steps.gate.outputs.run == 'true' && steps.finish.outputs.conflict_waits != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ steps.gate.outputs.pr }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/run-failed.sh" feedback "$PR" || true

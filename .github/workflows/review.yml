@@ -121,6 +121,14 @@ jobs:
       - id: scripts
         uses: oddbit/actions/scripts@main
 
+      # A project sets no label up: any missing one is made here (scripts/labels.sh).
+      - name: Make the labels the agent uses, where they are missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/labels.sh" || true
+
       # The screenshots and attached files (a design export as ZIP or HTML) on the pull request
       # and on the issues it closes, so the review can compare the app with them. Nothing in
       # this step fails the run.
@@ -188,11 +196,14 @@ jobs:
             echo "AGENT_PROMPT_EOF"
           } >> "$GITHUB_OUTPUT"
 
+      # Each try has its own time limit, so one that hangs ends as a failed step, which the
+      # steps below handle, and not as a job that ran out of time, which nothing reports.
       - name: Claude reviews the pull request
         id: claude
-        continue-on-error: true # the next step decides what a failure means
+        continue-on-error: true # the next steps decide what a failure means
+        timeout-minutes: 15
         uses: anthropics/claude-code-action@v1
-        with:
+        with: &claude
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           additional_permissions: |
             actions: read
@@ -242,12 +253,40 @@ jobs:
             --allowedTools "Bash(git status *),Bash(git diff *),Bash(git log *),Bash(git show *)"
             --allowedTools "Bash(gh pr view *),Bash(gh pr diff *),Bash(gh pr checks *),Bash(gh pr list *),Bash(gh issue view *)"
 
-      - name: What the run did
-        if: always()
+      # A run can end without a review: Claude stopped early, or the run broke. It gets one
+      # more try, here in the same job, so nothing can start it over and over. Not after a
+      # usage limit, where the next try would hit it too, and not when Claude never ran.
+      - name: Whether to try once more
+        id: again
         env:
+          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
           EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
           SCRIPTS: ${{ steps.scripts.outputs.dir }}
-        run: bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" || true
+        run: |
+          bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" || true
+          if [[ "$CLAUDE_OUTCOME" == "success" ]]; then
+            if [[ -s .agent-tmp/review.md || -z "$EXECUTION_FILE" ]]; then exit 0; fi
+          elif bash "$SCRIPTS/usage-limit.sh" "$EXECUTION_FILE"; then
+            exit 0
+          fi
+          rm -f .agent-tmp/review.md
+          echo "retry=true" >> "$GITHUB_OUTPUT"
+          echo "::warning::The first try gave no review for #$PR. Trying once more."
+
+      - name: Claude reviews the pull request, second try
+        id: claude2
+        if: steps.again.outputs.retry == 'true'
+        continue-on-error: true
+        timeout-minutes: 15
+        uses: anthropics/claude-code-action@v1
+        with: *claude
+
+      - name: What the second try did
+        if: always() && steps.again.outputs.retry == 'true'
+        env:
+          EXECUTION_FILE: ${{ steps.claude2.outputs.execution_file }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" "Claude run, second try" || true
 
       - name: Keep the screenshots
         id: shots
@@ -261,11 +300,13 @@ jobs:
           retention-days: 14
 
       - name: Post the review
+        id: post
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          CLAUDE_OUTCOME: ${{ steps.claude.outcome }}
-          EXECUTION_FILE: ${{ steps.claude.outputs.execution_file }}
+          # Of the second try, if there was one.
+          CLAUDE_OUTCOME: ${{ steps.again.outputs.retry == 'true' && steps.claude2.outcome || steps.claude.outcome }}
+          EXECUTION_FILE: ${{ steps.again.outputs.retry == 'true' && steps.claude2.outputs.execution_file || steps.claude.outputs.execution_file }}
           RUN_URL: ${{ steps.shots.outputs.artifact-id && format('{0}/{1}/actions/runs/{2}', github.server_url, github.repository, github.run_id) || '' }}
           SCRIPTS: ${{ steps.scripts.outputs.dir }}
         run: |
@@ -288,6 +329,9 @@ jobs:
             exit 0
           fi
           bash "$SCRIPTS/review-apply.sh" | tee -a "$GITHUB_STEP_SUMMARY"
+          # From here on the review is dealt with: what else failed is not a failed review.
+          echo "delivered=true" >> "$GITHUB_OUTPUT"
+          bash "$SCRIPTS/run-failed.sh" review "$PR" clear
 
       # So the label can be added again for the next review. Removed with the workflow token,
       # which starts no workflow.
@@ -296,3 +340,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X DELETE "repos/$REPO/issues/$PR/labels/review" --silent 2>/dev/null || true
+
+      # Both tries failed, or the job broke somewhere else: say so on the pull request and
+      # mark it, so nobody waits for a review that is not coming (scripts/run-failed.sh).
+      - name: Say that the review failed
+        if: failure() && env.PR != '' && steps.scripts.outputs.dir != '' && steps.post.outputs.delivered != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/run-failed.sh" review "$PR" || true
