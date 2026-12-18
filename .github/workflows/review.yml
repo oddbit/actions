@@ -122,8 +122,8 @@ jobs:
         uses: oddbit/actions/scripts@main
 
       # The screenshots and attached files (a design export as ZIP or HTML) on the pull request
-      # and on the issues it closes, and the assets of the release `design` if there is one,
-      # so the review can compare the app with them. Nothing in this step fails the run.
+      # and on the issues it closes, so the review can compare the app with them. Nothing in
+      # this step fails the run.
       - name: Save the screenshots and the design export
         env:
           GH_TOKEN: ${{ github.token }}

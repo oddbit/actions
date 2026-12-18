@@ -225,9 +225,8 @@ jobs:
         uses: oddbit/actions/scripts@main
 
       # Claude cannot open an attachment, so the issue's screenshots and attached files (a
-      # design export as ZIP or HTML) are saved for it, with the assets of the release
-      # `design` if there is one. After the checkout, which would remove the folder. Nothing
-      # in this step fails the run.
+      # design export as ZIP or HTML) are saved for it. After the checkout, which would remove
+      # the folder. Nothing in this step fails the run.
       - name: Save the issue's screenshots and the design export
         env:
           GH_TOKEN: ${{ github.token }}
