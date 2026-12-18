@@ -27,7 +27,12 @@
 #
 # Nothing here fails the run: what cannot be fetched is a warning. Prints what was saved.
 #
-# Needs: gh (GH_TOKEN), curl, file, unzip, perl, REPO=owner/name. Optional: ATTACHMENTS_TOKEN.
+# FILES_FROM=collaborators takes files only from what the repository's owner, members and
+# collaborators wrote. Someone from outside can then give images and nothing else: a file
+# they attached is not fetched or unpacked. Triage uses this.
+#
+# Needs: gh (GH_TOKEN), curl, file, unzip, perl, REPO=owner/name. Optional: ATTACHMENTS_TOKEN,
+# FILES_FROM.
 set -uo pipefail
 
 : "${REPO:?REPO=owner/name is required}"
@@ -38,16 +43,28 @@ MAX_IMAGES="${MAX_IMAGES:-30}"
 
 mkdir -p "$dir"
 html=$(mktemp)
-trap 'rm -f "$html"' EXIT
+files_html=$(mktemp)
+trap 'rm -f "$html" "$files_html"' EXIT
 
 full() { gh api -H "Accept: application/vnd.github.full+json" "$@" 2>/dev/null || true; }
-for n in "$@"; do
-  full "repos/$REPO/issues/$n" --jq '.body_html // ""'
-  full "repos/$REPO/issues/$n/comments" --paginate --jq '.[].body_html // ""'
-  # Only a pull request has these. For an issue both answer 404 and add nothing.
-  full "repos/$REPO/pulls/$n/reviews" --paginate --jq '.[].body_html // ""'
-  full "repos/$REPO/pulls/$n/comments" --paginate --jq '.[].body_html // ""'
-done > "$html"
+# The rendered text of the issues and pull requests. $1 is a jq filter on who wrote it.
+rendered() {
+  local who="$1" n
+  shift
+  for n in "$@"; do
+    full "repos/$REPO/issues/$n" --jq "select($who) | .body_html // \"\""
+    full "repos/$REPO/issues/$n/comments" --paginate --jq ".[] | select($who) | .body_html // \"\""
+    # Only a pull request has these. For an issue both answer 404 and add nothing.
+    full "repos/$REPO/pulls/$n/reviews" --paginate --jq ".[] | select($who) | .body_html // \"\""
+    full "repos/$REPO/pulls/$n/comments" --paginate --jq ".[] | select($who) | .body_html // \"\""
+  done
+}
+rendered 'true' "$@" > "$html"
+if [[ "${FILES_FROM:-}" == "collaborators" ]]; then
+  rendered '.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR"' "$@" > "$files_html"
+else
+  cp "$html" "$files_html"
+fi
 
 # --- Images ---------------------------------------------------------------------------
 hosts='(private-user-images\.githubusercontent\.com|user-images\.githubusercontent\.com|github\.com/user-attachments/assets)'
@@ -87,7 +104,7 @@ while IFS= read -r url; do
     fi
     rm -f "$f"
   fi
-done < <(grep -oE 'https://github\.com/user-attachments/files/[0-9]+/[A-Za-z0-9._%+-]+' "$html" | awk '!seen[$0]++')
+done < <(grep -oE 'https://github\.com/user-attachments/files/[0-9]+/[A-Za-z0-9._%+-]+' "$files_html" | awk '!seen[$0]++')
 
 # --- The design release ---------------------------------------------------------------
 if gh release view "$DESIGN_RELEASE" --repo "$REPO" >/dev/null 2>&1; then
