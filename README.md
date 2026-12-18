@@ -60,7 +60,7 @@ Callers pass `secrets: inherit`.
 | Name | Kind | |
 |---|---|---|
 | `CLAUDE_CODE_OAUTH_TOKEN` | secret | Claude's sign-in. |
-| `ATTACHMENTS_TOKEN` | secret | A classic personal access token with the `repo` scope, from an account that can read the project. GitHub serves a private repository's file attachments (a ZIP or HTML attached to a comment) only to a person's token, never to a workflow's. Without it screenshots still arrive and attached files are skipped with a warning. |
+| `ATTACHMENTS_TOKEN` | secret | A classic personal access token with the `repo` scope, from an account that can read the project. GitHub serves a private repository's file attachments (a ZIP or HTML attached to a comment) only to a person's token, never to a workflow's. Without it screenshots still arrive and attached files are skipped with a warning. A file is fetched only when the repository's owner, a member or a collaborator attached it; from anyone else only images are taken. |
 | `MAX_AGENT_PRS` | variable | How many agent pull requests may be open. Default 4. |
 | `TRIAGE_NUDGE_DAYS` | variable | Days before triage reminds about unanswered questions. Default 7. |
 | `TRIAGE_MAX_PER_DAY` | variable | Triage runs a day that issues and comments may start. Default 30 with `public`, otherwise no limit. |

@@ -25,12 +25,11 @@
 #
 # Nothing here fails the run: what cannot be fetched is a warning. Prints what was saved.
 #
-# FILES_FROM=collaborators takes files only from what the repository's owner, members and
-# collaborators wrote. Someone from outside can then give images and nothing else: a file
-# they attached is not fetched or unpacked. Triage uses this.
+# Files are taken only from what the repository's owner, members and collaborators wrote.
+# Someone from outside can give images and nothing else: a file they attached is not fetched
+# or unpacked, since nobody who reads the thread sees what is inside it.
 #
-# Needs: gh (GH_TOKEN), curl, file, unzip, perl, REPO=owner/name. Optional: ATTACHMENTS_TOKEN,
-# FILES_FROM.
+# Needs: gh (GH_TOKEN), curl, file, unzip, perl, REPO=owner/name. Optional: ATTACHMENTS_TOKEN.
 set -uo pipefail
 
 : "${REPO:?REPO=owner/name is required}"
@@ -57,11 +56,7 @@ rendered() {
   done
 }
 rendered 'true' "$@" > "$html"
-if [[ "${FILES_FROM:-}" == "collaborators" ]]; then
-  rendered '.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR"' "$@" > "$files_html"
-else
-  cp "$html" "$files_html"
-fi
+rendered '.author_association == "OWNER" or .author_association == "MEMBER" or .author_association == "COLLABORATOR"' "$@" > "$files_html"
 
 # --- Images ---------------------------------------------------------------------------
 hosts='(private-user-images\.githubusercontent\.com|user-images\.githubusercontent\.com|github\.com/user-attachments/assets)'

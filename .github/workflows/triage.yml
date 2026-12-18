@@ -190,9 +190,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           # A person's token: GitHub gives file attachments (ZIP, HTML) to no other kind.
           ATTACHMENTS_TOKEN: ${{ secrets.ATTACHMENTS_TOKEN }}
-          # Someone from outside the repository can give screenshots and nothing else: a
-          # file is taken only from its owner, members and collaborators.
-          FILES_FROM: collaborators
           SCRIPTS: ${{ steps.scripts.outputs.dir }}
         run: |
           mkdir -p .agent-tmp
