@@ -251,11 +251,11 @@ jobs:
             comment and a closing line below it that says what happens next. Write neither,
             also when your earlier triage comments show them.
 
-            SCREENSHOTS AND DESIGN IMAGES: the issue's text says what the issue is about, and an
-            image is read in that light. A screenshot of the app shows where the problem is;
-            what else is on the page is not part of the issue. An image given as the design
-            shows how the requested change should look. Where it differs from the app today
-            and the text says nothing about it, go by the design.
+            SCREENSHOTS AND DESIGN IMAGES: what the issue asks for sets its scope, and an image
+            serves that request without adding to it. On an issue that asks for a change to how
+            something looks, the image is the design for that change. On any other issue an
+            image is evidence of what is reported: other things it shows, such as a look that
+            differs from the design or from the app today, are outside the issue.
 
             WHAT COUNTS AS DECIDED: what a person wrote in the issue or a comment, and what the
             project's documents state, with that person or document as the source. What you
