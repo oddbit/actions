@@ -67,15 +67,16 @@ Callers pass `secrets: inherit`.
 
 Set both as organisation secrets, so a new project needs no secret of its own.
 
-## Labels a project needs
+## Labels
 
-`accepted`, `ready`, `needs-info`, `needs-decision`, `blocked`, `no-agent`, `in-progress`,
-`priority`, `triage-pending`, `claude-pr`, `feedback-pending`, `ci-fix-1`, `ci-fix-2`,
-`ci-fix-stopped`, `feedback-resuming`, `merge-conflict`, `review`, `no-review`, `not-an-issue` with `close-non-issues`, and
-`duplicate` with `close-duplicates`.
+A project sets up only the labels that people put on by hand: `accepted`, `blocked`,
+`no-agent`, `priority`, `review` and `no-review`.
 
-The workflows make `triage-failed`, `review-failed` and `feedback-failed` themselves when they
-first need them.
+The workflows set the rest, and GitHub makes a label when it is first set: `ready`,
+`needs-info`, `needs-decision`, `in-progress`, `triage-pending`, `claude-pr`,
+`feedback-pending`, `feedback-resuming`, `ci-fix-1`, `ci-fix-2`, `ci-fix-stopped`,
+`merge-conflict`, `triage-failed`, `review-failed`, `feedback-failed`, `not-an-issue` with
+`close-non-issues`, and `duplicate` with `close-duplicates`.
 
 ## A staging branch
 
