@@ -247,6 +247,22 @@ jobs:
               out approaches, write a design doc, or go on to writing-plans.
             Where a skill and the instructions below disagree, the instructions below win.
 
+            THE COMMENT FILE: the workflow adds the `<!-- agent-triage -->` line above your
+            comment and a closing line below it that says what happens next. Write neither,
+            also when your earlier triage comments show them.
+
+            SCREENSHOTS AND DESIGN IMAGES: what the issue asks for sets its scope, and an image
+            serves that request without adding to it. On an issue that asks for a change to how
+            something looks, the image is the design for that change. On any other issue an
+            image is evidence of what is reported: other things it shows, such as a look that
+            differs from the design or from the app today, are outside the issue.
+
+            WHAT COUNTS AS DECIDED: what a person wrote in the issue or a comment, and what the
+            project's documents state, with that person or document as the source. What you
+            take from an image is your reading, not a decision. Where the comment or the brief
+            builds on it, say that it comes from the image, so the people on the issue can
+            correct it.
+
             ${{ steps.files.outputs.prompt }}
           # Read-only on purpose: read the repository and GitHub, write the two files under
           # .agent-tmp/. No push, no comment, no label. triage-apply.sh does those.

@@ -24,6 +24,10 @@
 # The new comment replaces the last one: older triage comments are hidden as outdated, so an
 # issue shows one current verdict and the thread keeps its history.
 #
+# The marker line and the closing line under the comment are added here. Claude reads its
+# earlier triage comments, which have both, and often writes them into the new one as well:
+# those are taken out first, so a comment has each once.
+#
 # Prints queue=true|false (the workflow appends it to $GITHUB_OUTPUT): whether the issue is
 # now accepted and ready, so the agent queue has something to start.
 #
@@ -116,13 +120,48 @@ else
   footer="Answer in a comment or edit the issue, and triage runs again by itself."
 fi
 
+# Claude's comment without what this script adds: no marker line anywhere, and at the end no
+# closing line of an earlier comment, no rule above it and no blank lines.
+own_text() {
+  awk -v marker="$MARKER" '
+    # The whole closing line and nothing else: a line Claude wrote that only starts or
+    # ends like one stays.
+    function closing(l) {
+      return l ~ /^(`accepted` is set, but the agent does not start until this issue is `ready`\. )?Answer in a comment or edit the issue, and triage runs again by itself\.$/ \
+        || l ~ /^Add the label `accepted` to hand this issue to the agent\.$/ \
+        || l ~ /^This issue is `accepted` and `ready`: the agent queue picks it up\.$/ \
+        || l ~ /^Closed as a duplicate of #[0-9]+, where this is followed\. If it is not the same thing, reply with what differs and a maintainer will reopen the issue\.$/ \
+        || l ~ /^Closed, since nothing here needs changing in this project\. If that is wrong, reply with what is missing from the explanation above and a maintainer will reopen the issue\.$/
+    }
+    { sub(/\r$/, ""); t = $0; gsub(/^[ \t]+|[ \t]+$/, "", t) }
+    t == marker { next }
+    { line[++n] = $0; trimmed[n] = t }
+    END {
+      while (n > 0) {
+        if (trimmed[n] == "") { n--; continue }
+        # A closing line Claude wrapped takes two lines.
+        wrapped = n > 1 && trimmed[n - 1] != "" && closing(trimmed[n - 1] " " trimmed[n])
+        if (closing(trimmed[n]) || wrapped) {
+          n -= wrapped ? 2 : 1
+          while (n > 0 && trimmed[n] == "") n--
+          if (n > 0 && trimmed[n] ~ /^(---+|\*\*\*+|___+)$/) n--
+          continue
+        }
+        break
+      }
+      first = 1
+      while (first <= n && trimmed[first] == "") first++
+      for (i = first; i <= n; i++) print line[i]
+    }'
+}
+
 if [[ -s "$COMMENT_FILE" ]]; then
   old=$(gh api "repos/$REPO/issues/$ISSUE/comments" --paginate \
     --jq ".[] | select(.user.login == \"github-actions[bot]\" and (.body | startswith(\"$MARKER\"))) | .node_id")
   body=$(mktemp)
   {
     echo "$MARKER"
-    cat "$COMMENT_FILE"
+    own_text < "$COMMENT_FILE"
     echo
     echo "---"
     echo "$footer"
