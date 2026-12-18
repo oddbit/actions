@@ -251,6 +251,14 @@ jobs:
             comment and a closing line below it that says what happens next. Write neither,
             also when your earlier triage comments show them.
 
+            SCREENSHOTS AND DESIGN IMAGES: the issue's text says what the issue is about. Take
+            from an image what belongs to that, the way a person would: a screenshot of a whole
+            page on an issue about one button is about that button, and the rest of the page is
+            not part of the issue. An image given as the design shows how the thing the text
+            asks for should look, and that is what gets built. Where it differs from the app
+            today and the text does not say which holds, follow the design. That is not a
+            question and does not hold the issue back.
+
             WHAT COUNTS AS DECIDED: only what a person wrote in the issue or a comment, or what
             the project's documents state. Name that person or document as the source. What
             you take from a screenshot or a design image and no person wrote is your reading:
