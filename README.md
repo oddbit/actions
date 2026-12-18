@@ -71,9 +71,11 @@ Set both as organisation secrets, so a new project needs no secret of its own.
 
 `accepted`, `ready`, `needs-info`, `needs-decision`, `blocked`, `no-agent`, `in-progress`,
 `priority`, `triage-pending`, `claude-pr`, `feedback-pending`, `ci-fix-1`, `ci-fix-2`,
-`ci-fix-stopped`, `feedback-resuming`, `merge-conflict`, `review`, `no-review`,
-`triage-failed`, `review-failed`, `feedback-failed`, `not-an-issue` with `close-non-issues`, and
+`ci-fix-stopped`, `feedback-resuming`, `merge-conflict`, `review`, `no-review`, `not-an-issue` with `close-non-issues`, and
 `duplicate` with `close-duplicates`.
+
+The workflows make `triage-failed`, `review-failed` and `feedback-failed` themselves when they
+first need them.
 
 ## A staging branch
 

@@ -64,6 +64,10 @@ info=$(gh api "repos/$REPO/issues/$number" 2>/dev/null) || {
 who=$(jq -r '[.assignees[], .user] | map(select(.type == "User") | "@" + .login) | unique | join(" ")' <<<"$info")
 if [[ -z "$who" && -n "${DEFAULT_ASSIGNEE:-}" ]]; then who="@$DEFAULT_ASSIGNEE"; fi
 
+# The label is made here if the project does not have it, so a project sets nothing up for
+# this. It fails when the label is already there, which is fine.
+gh api -X POST "repos/$REPO/labels" -f name="$label" -f color="B60205" \
+  -f description="The agent's $kind run failed. A person starts it again." --silent 2>/dev/null || true
 gh api -X POST "repos/$REPO/issues/$number/labels" -f "labels[]=$label" --silent \
   || echo "::warning::Could not label #$number $label."
 # A usage limit before this left triage-pending on, which the daily sweep takes whatever else
