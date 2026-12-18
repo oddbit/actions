@@ -453,6 +453,7 @@ jobs:
         run: bash "$SCRIPTS/run-report.sh" "$EXECUTION_FILE" || true
 
       - name: Finish up
+        id: finish
         if: always() && steps.gate.outputs.run == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -496,6 +497,7 @@ jobs:
             else
               gh api -X POST "repos/$REPO/issues/$PR/labels" -f "labels[]=merge-conflict" --silent
               echo "The conflict with \`$BASE\` waits for a person." >> "$GITHUB_STEP_SUMMARY"
+              echo "conflict_waits=true" >> "$GITHUB_OUTPUT"
               said=$(gh api "repos/$REPO/issues/$PR/comments?since=$STARTED&per_page=100" --paginate \
                 --jq '.[] | select((.user.login == env.AGENT_LOGIN or .user.login == "github-actions[bot]")
                   and .created_at >= env.STARTED and (.body | contains("<!-- agent-conflict -->"))) | .id')
@@ -516,9 +518,10 @@ jobs:
 
       # The run failed: say so on the pull request and mark it, so nobody waits for an answer
       # that is not coming (scripts/run-failed.sh). It is not repeated by itself, since it may
-      # have pushed or answered already. A conflict that stays has its own comment, above.
+      # have pushed or answered already. A conflict that stays has its own comment, from the
+      # step above.
       - name: Say that the run failed
-        if: failure() && steps.gate.outputs.run == 'true' && steps.gate.outputs.conflict != 'yes'
+        if: failure() && steps.gate.outputs.run == 'true' && steps.finish.outputs.conflict_waits != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ steps.gate.outputs.pr }}

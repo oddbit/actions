@@ -125,13 +125,16 @@ requests from forks.
 A run that fails says so where people wait for it, and is not started over and over.
 
 - **Triage and review** try once more within the same run when Claude ended without a verdict
-  or a review. Not after a usage limit, which has its own way back.
+  or a review. Not after a usage limit, which has its own way back. Each try has a time limit
+  of its own (8 minutes in triage, 15 in review), so a try that hangs counts as failed.
 - **If the run still failed**, or failed anywhere else, the issue or pull request gets a comment
   with the run and the label `triage-failed`, `review-failed` or `feedback-failed`. From
   then on a person starts it again: a comment or an edit on the issue for triage, the label
   `review` for a review, a reply on the pull request for feedback. The daily triage sweep
   leaves an issue with `triage-failed` alone.
 - **Feedback** is not repeated by itself: it may have pushed or answered before it failed.
+- **A cause outside the issue** (an expired token, an outage) marks every issue it hit. Once
+  it is fixed, a triage sweep of `all` from the Actions tab takes them again.
 - **The next run that works** takes the label off.
 
 The run's summary shows the last thing Claude said, which is where a run that ended without

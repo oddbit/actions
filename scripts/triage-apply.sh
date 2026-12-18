@@ -90,6 +90,10 @@ case "$verdict" in
     ;;
 esac
 
+# `triage-apply.sh check` stops here: it says whether the verdict is one this script would
+# apply, and changes nothing. The workflow asks before it decides on a second try.
+[[ "${1:-}" != "check" ]] || exit 0
+
 labels=$(gh api "repos/$REPO/issues/$ISSUE" --jq '[.labels[].name]')
 has() { jq -e --arg l "$1" 'index($l) != null' <<<"$labels" >/dev/null; }
 

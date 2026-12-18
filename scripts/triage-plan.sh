@@ -10,6 +10,8 @@
 #   issues=<JSON array>   issues Claude triages in this run, accepted ones first
 #   held=<n|>             an issue that just got `accepted` while its questions are still open
 #   nudge=<JSON array>    issues whose questions have had no answer for NUDGE_DAYS (schedule only)
+#   postponed=<n>         an issue the daily limit kept from starting: the workflow labels it
+#                         triage-pending, which is what makes the sweep take it
 #   reason=<text>         why, for the run summary
 #
 # One issue (ISSUE set: an event on it, or a person asked for it) or a sweep of all open
@@ -47,6 +49,7 @@ if ((MAX_PER_DAY > 0)) && [[ "$EVENT" == "issues" || "$EVENT" == "issue_comment"
     echo "issues=[]"
     echo "held="
     echo "nudge=[]"
+    echo "postponed=$ISSUE"
     echo "reason=$runs triage runs today, the limit is $MAX_PER_DAY. The daily sweep takes #$ISSUE"
     exit 0
   fi

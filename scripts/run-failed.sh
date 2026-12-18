@@ -66,6 +66,11 @@ if [[ -z "$who" && -n "${DEFAULT_ASSIGNEE:-}" ]]; then who="@$DEFAULT_ASSIGNEE";
 
 gh api -X POST "repos/$REPO/issues/$number/labels" -f "labels[]=$label" --silent \
   || echo "::warning::Could not label #$number $label."
+# A usage limit before this left triage-pending on, which the daily sweep takes whatever else
+# the issue has. It comes off, or the sweep would start the issue every day.
+if [[ "$kind" == "triage" ]]; then
+  gh api -X DELETE "repos/$REPO/issues/$number/labels/triage-pending" --silent 2>/dev/null || true
+fi
 gh issue comment "$number" --repo "$REPO" \
   --body "${who:+$who }$what${RUN_URL:+ ([run]($RUN_URL))}. It is marked \`$label\` and is not tried again by itself. $again" >/dev/null \
   || echo "::warning::Could not comment on #$number."

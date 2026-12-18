@@ -188,9 +188,12 @@ jobs:
             echo "AGENT_PROMPT_EOF"
           } >> "$GITHUB_OUTPUT"
 
+      # Each try has its own time limit, so one that hangs ends as a failed step, which the
+      # steps below handle, and not as a job that ran out of time, which nothing reports.
       - name: Claude reviews the pull request
         id: claude
         continue-on-error: true # the next steps decide what a failure means
+        timeout-minutes: 15
         uses: anthropics/claude-code-action@v1
         with: &claude
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
@@ -266,6 +269,7 @@ jobs:
         id: claude2
         if: steps.again.outputs.retry == 'true'
         continue-on-error: true
+        timeout-minutes: 15
         uses: anthropics/claude-code-action@v1
         with: *claude
 
@@ -288,6 +292,7 @@ jobs:
           retention-days: 14
 
       - name: Post the review
+        id: post
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -316,6 +321,8 @@ jobs:
             exit 0
           fi
           bash "$SCRIPTS/review-apply.sh" | tee -a "$GITHUB_STEP_SUMMARY"
+          # From here on the review is dealt with: what else failed is not a failed review.
+          echo "delivered=true" >> "$GITHUB_OUTPUT"
           bash "$SCRIPTS/run-failed.sh" review "$PR" clear
 
       # So the label can be added again for the next review. Removed with the workflow token,
@@ -329,7 +336,7 @@ jobs:
       # Both tries failed, or the job broke somewhere else: say so on the pull request and
       # mark it, so nobody waits for a review that is not coming (scripts/run-failed.sh).
       - name: Say that the review failed
-        if: failure() && env.PR != '' && steps.scripts.outputs.dir != ''
+        if: failure() && env.PR != '' && steps.scripts.outputs.dir != '' && steps.post.outputs.delivered != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

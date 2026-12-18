@@ -6,7 +6,7 @@
 #
 # Says what a Claude run did that its log does not show: how many turns it took, how it ended,
 # which skills it used, which commands it wanted to run and was refused, and the last thing
-# Claude said. Written to the run's summary.
+# Claude said. Written to the run's summary and, all but the last message, to the log.
 #
 #   run-report.sh <execution file of the Claude action> [heading]
 #
@@ -44,20 +44,26 @@ out="${GITHUB_STEP_SUMMARY:-/dev/stdout}"
     echo "$denied"
   fi
 
-  # The result of the run, or else the last text Claude wrote. Backticks are taken out so
-  # the text cannot close the block it is shown in.
-  last=$(jq -r '
-    ((map(select(.type == "result")) | last | .result) // "") as $r
-    | (if ($r | type) == "string" and $r != "" then $r
-       else ([.[] | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text] | last // "")
-       end)
-    | gsub("```"; "\u0027\u0027\u0027") | .[0:2000]
-  ' "$file" 2>/dev/null || true)
-  if [[ -n "$last" ]]; then
+} | tee -a "$out"
+
+# The result of the run, or else the last text Claude wrote. It goes to the summary only, not
+# to the log: the runner reads a log line that starts with `::` as a command, and what Claude
+# says can be steered by whoever wrote the issue. Backticks are taken out so the text cannot
+# close the block it is shown in.
+[[ -n "${GITHUB_STEP_SUMMARY:-}" ]] || exit 0
+last=$(jq -r '
+  ((map(select(.type == "result")) | last | .result) // "") as $r
+  | (if ($r | type) == "string" and $r != "" then $r
+     else ([.[] | select(.type == "assistant") | .message.content[]? | select(.type == "text") | .text] | last // "")
+     end)
+  | gsub("```"; "\u0027\u0027\u0027") | .[0:2000]
+' "$file" 2>/dev/null || true)
+if [[ -n "$last" ]]; then
+  {
     echo
     echo "Claude's last message:"
     echo '```'
     echo "$last"
     echo '```'
-  fi
-} | tee -a "$out"
+  } >> "$GITHUB_STEP_SUMMARY"
+fi
