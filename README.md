@@ -69,14 +69,14 @@ Set both as organisation secrets, so a new project needs no secret of its own.
 
 ## Labels
 
-A project sets up only the labels that people put on by hand: `accepted`, `blocked`,
-`no-agent`, `priority`, `review` and `no-review`.
+A project sets no label up. Each of the workflows first makes the labels that are missing in
+the repository it runs in (`scripts/labels.sh`), and leaves the ones that exist as they are.
 
-The workflows set the rest, and GitHub makes a label when it is first set: `ready`,
-`needs-info`, `needs-decision`, `in-progress`, `triage-pending`, `claude-pr`,
-`feedback-pending`, `feedback-resuming`, `ci-fix-1`, `ci-fix-2`, `ci-fix-stopped`,
-`merge-conflict`, `triage-failed`, `review-failed`, `feedback-failed`, `not-an-issue` with
-`close-non-issues`, and `duplicate` with `close-duplicates`.
+People put these on by hand: `accepted`, `blocked`, `no-agent`, `priority`, `review` and
+`no-review`. The workflows set the rest: `ready`, `needs-info`, `needs-decision`,
+`in-progress`, `triage-pending`, `claude-pr`, `feedback-pending`, `feedback-resuming`,
+`ci-fix-1`, `ci-fix-2`, `ci-fix-stopped`, `merge-conflict`, `triage-failed`, `review-failed`,
+`feedback-failed`, `not-an-issue` and `duplicate`.
 
 ## A staging branch
 

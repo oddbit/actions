@@ -104,6 +104,14 @@ jobs:
       - id: scripts
         uses: oddbit/actions/scripts@main
 
+      # A project sets no label up: any missing one is made here (scripts/labels.sh).
+      - name: Make the labels the agent uses, where they are missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/labels.sh" || true
+
       - name: Decide which issues to triage
         id: plan
         env:

@@ -235,6 +235,15 @@ jobs:
             echo "trigger=$trigger"
           } >> "$GITHUB_OUTPUT"
 
+      # A project sets no label up: any missing one is made here (scripts/labels.sh).
+      - name: Make the labels the agent uses, where they are missing
+        if: steps.gate.outputs.run == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SCRIPTS: ${{ steps.scripts.outputs.dir }}
+        run: bash "$SCRIPTS/labels.sh" || true
+
       # The branch itself at its latest commit, developers' pushes included. Not the merge
       # commit a pull_request_review event would check out by default.
       - uses: actions/checkout@v7
