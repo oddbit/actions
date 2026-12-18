@@ -247,6 +247,17 @@ jobs:
               out approaches, write a design doc, or go on to writing-plans.
             Where a skill and the instructions below disagree, the instructions below win.
 
+            THE COMMENT FILE: the workflow adds the `<!-- agent-triage -->` line above your
+            comment and a closing line below it that says what happens next. Write neither,
+            also when your earlier triage comments show them.
+
+            WHAT COUNTS AS DECIDED: only what a person wrote in the issue or a comment, or what
+            the project's documents state. Name that person or document as the source. What
+            you take from a screenshot or a design image and no person wrote is your reading:
+            never list it as decided and never put a person's name on it. Where you build on
+            such a reading, in the comment or in the brief, say that it comes from the image
+            and is not in the text, so the people on the issue can correct it.
+
             ${{ steps.files.outputs.prompt }}
           # Read-only on purpose: read the repository and GitHub, write the two files under
           # .agent-tmp/. No push, no comment, no label. triage-apply.sh does those.
