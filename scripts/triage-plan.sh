@@ -15,6 +15,8 @@
 # One issue (ISSUE set: an event on it, or a person asked for it) or a sweep of all open
 # issues (ISSUE empty: the schedule, or a person). SWEEP=untriaged takes the issues triage has
 # no verdict on yet and the ones a usage limit postponed, SWEEP=all takes every one again.
+# An issue labeled triage-failed is left out of the first kind: triage failed on it twice, and
+# a sweep that took it again every day would fail on it every day. A person starts it again.
 #
 # Never triaged: a closed issue, one labeled in-progress or no-agent, one an open PR closes.
 # From then on the conversation belongs to the pull request.
@@ -102,7 +104,8 @@ jq -r --arg issue "$ISSUE" --arg event "$EVENT" --arg action "$ACTION" --arg swe
     else
       ($all | map(select(workable))) as $open
       | ($open
-          | map(select($sweep == "all" or has("triage-pending") or (triaged | not)))
+          | map(select($sweep == "all" or has("triage-pending")
+              or ((triaged | not) and (has("triage-failed") | not))))
           | sort_by([(if has("accepted") then 0 else 1 end), .number])
           | map(.number) | .[:$max]) as $issues
       | ((now - $days * 86400) | todate) as $cutoff

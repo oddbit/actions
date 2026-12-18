@@ -71,7 +71,8 @@ Set both as organisation secrets, so a new project needs no secret of its own.
 
 `accepted`, `ready`, `needs-info`, `needs-decision`, `blocked`, `no-agent`, `in-progress`,
 `priority`, `triage-pending`, `claude-pr`, `feedback-pending`, `ci-fix-1`, `ci-fix-2`,
-`ci-fix-stopped`, `feedback-resuming`, `merge-conflict`, `review`, `no-review`, `not-an-issue` with `close-non-issues`, and
+`ci-fix-stopped`, `feedback-resuming`, `merge-conflict`, `review`, `no-review`,
+`triage-failed`, `review-failed`, `feedback-failed`, `not-an-issue` with `close-non-issues`, and
 `duplicate` with `close-duplicates`.
 
 ## A staging branch
@@ -118,6 +119,23 @@ collaborator starts Claude on its pull request.
 Nothing is built without a person: the queue takes an issue only when it has the label
 `accepted`, and only people with triage access can set labels. The review skips pull
 requests from forks.
+
+## When a run fails
+
+A run that fails says so where people wait for it, and is not started over and over.
+
+- **Triage and review** try once more within the same run when Claude ended without a verdict
+  or a review. Not after a usage limit, which has its own way back.
+- **If the run still failed**, or failed anywhere else, the issue or pull request gets a comment
+  with the run and the label `triage-failed`, `review-failed` or `feedback-failed`. From
+  then on a person starts it again: a comment or an edit on the issue for triage, the label
+  `review` for a review, a reply on the pull request for feedback. The daily triage sweep
+  leaves an issue with `triage-failed` alone.
+- **Feedback** is not repeated by itself: it may have pushed or answered before it failed.
+- **The next run that works** takes the label off.
+
+The run's summary shows the last thing Claude said, which is where a run that ended without
+its result says why.
 
 ## Merge conflicts
 
