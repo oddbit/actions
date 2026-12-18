@@ -19,8 +19,6 @@
 #              to a person's token: the workflow's own token (and any app's) gets 404. So
 #              the download uses ATTACHMENTS_TOKEN, a personal access token of someone who
 #              can read the repository. Without it the file is skipped with a warning.
-#   Release    every asset of the release DESIGN_RELEASE (default `design`), if it exists.
-#              That is where the latest export of the design prototype is kept.
 #
 # ZIPs are unpacked into a folder of their own. Embedded base64 data (fonts, images) is cut
 # out of HTML, CSS and SVG, so the files are small enough to read.
@@ -38,7 +36,6 @@ set -uo pipefail
 : "${REPO:?REPO=owner/name is required}"
 dir="${1:?directory}"
 shift
-DESIGN_RELEASE="${DESIGN_RELEASE:-design}"
 MAX_IMAGES="${MAX_IMAGES:-30}"
 
 mkdir -p "$dir"
@@ -100,17 +97,11 @@ while IFS= read -r url; do
     if [[ -n "${ATTACHMENTS_TOKEN:-}" ]]; then
       echo "::warning::Could not download $url with ATTACHMENTS_TOKEN. The token may have expired, or its owner cannot read this repository."
     else
-      echo "::warning::Could not download $url. GitHub serves a private repository's file attachments only to a person's token. Set the secret ATTACHMENTS_TOKEN, or upload the file to the release '$DESIGN_RELEASE': gh release upload $DESIGN_RELEASE <file> --clobber"
+      echo "::warning::Could not download $url. GitHub serves a private repository's file attachments only to a person's token. Set the secret ATTACHMENTS_TOKEN."
     fi
     rm -f "$f"
   fi
 done < <(grep -oE 'https://github\.com/user-attachments/files/[0-9]+/[A-Za-z0-9._%+-]+' "$files_html" | awk '!seen[$0]++')
-
-# --- The design release ---------------------------------------------------------------
-if gh release view "$DESIGN_RELEASE" --repo "$REPO" >/dev/null 2>&1; then
-  gh release download "$DESIGN_RELEASE" --repo "$REPO" --dir "$dir" --clobber \
-    || echo "::warning::Could not download the assets of the release '$DESIGN_RELEASE'"
-fi
 
 # --- Unpack and slim down -------------------------------------------------------------
 for z in "$dir"/*.zip; do

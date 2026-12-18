@@ -293,8 +293,8 @@ jobs:
 
       # Claude cannot open an attachment, so the screenshots on the pull request (its
       # comments, reviews and inline threads) and on the issues it closes are saved for it,
-      # with attached files (a design export as ZIP or HTML) and the assets of the release
-      # `design` if there is one. Nothing in this step fails the run.
+      # with attached files (a design export as ZIP or HTML). Nothing in this step fails the
+      # run.
       - name: Save the screenshots and the design export
         if: steps.gate.outputs.run == 'true'
         env:

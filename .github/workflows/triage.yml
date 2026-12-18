@@ -15,8 +15,8 @@ name: Agent triage
 #              that replaces the previous one.
 #   The gate   the agent queue only starts an issue that is both `accepted` and `ready`.
 #
-# Claude sees what the implementer will see: the issue's screenshots and attached files and
-# the project's design export are saved for it (scripts/attachments.sh).
+# Claude sees what the implementer will see: the issue's screenshots and attached files are
+# saved for it (scripts/attachments.sh).
 #
 # Claude reads and writes two files, nothing else. The labels and the comment are set in
 # plain shell (scripts/triage-apply.sh). Which issues a run looks at is decided in plain
@@ -211,8 +211,7 @@ jobs:
           bash "$SCRIPTS/attachments.sh" "$dir" "$ISSUE" || true
           mkdir -p "$dir"
           images=$(find "$dir" -maxdepth 1 -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.gif' -o -name '*.webp' \) | wc -l | tr -d ' ')
-          # Everything else at the top of the folder: an attached file, an unpacked ZIP, an
-          # asset of the design release.
+          # Everything else at the top of the folder: an attached file, an unpacked ZIP.
           files=$(find "$dir" -mindepth 1 -maxdepth 1 ! \( -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.gif' -o -name '*.webp' \) \) \
             | sed "s|^$dir/||" | sort | tr -c 'A-Za-z0-9._\n -' '_' | head -n 20 | paste -sd ',' - | sed 's/,/, /g')
           echo "images=$images" >> "$GITHUB_OUTPUT"
@@ -272,7 +271,7 @@ jobs:
 
             WHAT YOU JUDGE FROM: the issue's description, every comment on it, and what is
             attached: the screenshots, and the files named in the line above (a ZIP is saved
-            as an unpacked folder; the project's latest design export is there too). Judge
+            as an unpacked folder). Judge
             whether the issue is complete with all of that. Read what the issue needs from a
             file (Grep finds the place in a large one), also where the instructions below say
             an attachment or the prototype cannot be opened. Where a newer attachment shows
