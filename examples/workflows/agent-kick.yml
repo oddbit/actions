@@ -7,8 +7,8 @@
 
 name: Agent kick
 
-# Starts the agent queue when an issue became eligible or an agent PR closed. The workflow
-# itself is oddbit/actions, kick.yml. This file holds the triggers.
+# Starts the agent queue when an issue became eligible, an agent PR closed or any PR was
+# merged. The workflow itself is oddbit/actions, kick.yml. This file holds the triggers.
 
 on:
   issues:
