@@ -167,16 +167,17 @@ jobs:
 
       # The browser Claude drives: Playwright's MCP server with the runner's own Chrome. The
       # first line downloads the package now, so Claude does not wait for it.
+      # 0.0.x is the newest 0.0 release at the time of the run. The first line prints which.
       - name: Set up Playwright
         run: |
-          npx -y @playwright/mcp@0.0.88 --version
+          npx -y @playwright/mcp@0.0.x --version
           cat > "$RUNNER_TEMP/mcp.json" <<JSON
           {
             "mcpServers": {
               "playwright": {
                 "command": "npx",
                 "args": [
-                  "-y", "@playwright/mcp@0.0.88",
+                  "-y", "@playwright/mcp@0.0.x",
                   "--headless", "--isolated", "--no-sandbox",
                   "--browser", "chrome",
                   "--viewport-size", "1280x800",
