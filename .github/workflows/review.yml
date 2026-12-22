@@ -242,7 +242,7 @@ jobs:
           # Read-only on purpose: read the repository and GitHub, drive the browser, write
           # the review under .agent-tmp/. No push, no comment, no label.
           claude_args: |
-            --model opus
+            --model claude-opus-5-6
             --max-turns 80
             --permission-mode acceptEdits
             --allowedTools "Skill,Task,Agent"
