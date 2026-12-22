@@ -167,16 +167,17 @@ jobs:
 
       # The browser Claude drives: Playwright's MCP server with the runner's own Chrome. The
       # first line downloads the package now, so Claude does not wait for it.
+      # 0.0.x is the newest 0.0 release at the time of the run. The first line prints which.
       - name: Set up Playwright
         run: |
-          npx -y @playwright/mcp@0.0.87 --version
+          npx -y @playwright/mcp@0.0.x --version
           cat > "$RUNNER_TEMP/mcp.json" <<JSON
           {
             "mcpServers": {
               "playwright": {
                 "command": "npx",
                 "args": [
-                  "-y", "@playwright/mcp@0.0.87",
+                  "-y", "@playwright/mcp@0.0.x",
                   "--headless", "--isolated", "--no-sandbox",
                   "--browser", "chrome",
                   "--viewport-size", "1280x800",
@@ -242,7 +243,7 @@ jobs:
           # Read-only on purpose: read the repository and GitHub, drive the browser, write
           # the review under .agent-tmp/. No push, no comment, no label.
           claude_args: |
-            --model opus
+            --model claude-opus-5-6
             --max-turns 80
             --permission-mode acceptEdits
             --allowedTools "Skill,Task,Agent"
