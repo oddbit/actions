@@ -169,14 +169,14 @@ jobs:
       # first line downloads the package now, so Claude does not wait for it.
       - name: Set up Playwright
         run: |
-          npx -y @playwright/mcp@0.0.87 --version
+          npx -y @playwright/mcp@0.0.88 --version
           cat > "$RUNNER_TEMP/mcp.json" <<JSON
           {
             "mcpServers": {
               "playwright": {
                 "command": "npx",
                 "args": [
-                  "-y", "@playwright/mcp@0.0.87",
+                  "-y", "@playwright/mcp@0.0.88",
                   "--headless", "--isolated", "--no-sandbox",
                   "--browser", "chrome",
                   "--viewport-size", "1280x800",
