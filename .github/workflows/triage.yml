@@ -316,6 +316,8 @@ jobs:
             ${{ steps.files.outputs.prompt }}
           # Read-only on purpose: read the repository and GitHub, write the two files under
           # .agent-tmp/. No push, no comment, no label. triage-apply.sh does those.
+          # The two files have their own allow rule: in a public repository the action isolates
+          # the session (allowed_non_write_users), and acceptEdits alone then refuses the write.
           claude_args: |
             --model opus
             --max-turns 40
@@ -323,6 +325,7 @@ jobs:
             --allowedTools "Skill"
             --add-dir /home/runner/.claude/plugins
             --allowedTools "Bash(gh issue view *),Bash(gh issue list *),Bash(gh pr view *),Bash(gh pr list *),Bash(git log *),Bash(git show *),Bash(git diff *)"
+            --allowedTools "Edit(.agent-tmp/**),Write(.agent-tmp/**)"
 
       # A run can end without a verdict: Claude stopped early, or the run broke. It gets one
       # more try, here in the same job, so nothing can start it over and over. Not after a
