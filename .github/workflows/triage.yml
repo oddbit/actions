@@ -282,6 +282,14 @@ jobs:
               out approaches, write a design doc, or go on to writing-plans.
             Where a skill and the instructions below disagree, the instructions below win.
 
+            COMMANDS: run one plain command per call, with no loops, chains or scripts. Search
+            with the Grep tool if you have it, otherwise with a plain `grep` whose pattern has no
+            curly braces: `.{0,120}` gets the command refused. Of `gh` and `git`, only these run:
+            `gh issue view` and `list`, `gh pr view` and `list`, `git log`, `git show`, `git diff`.
+            `gh api`, `gh repo` and `gh search` are refused. Do not try a refused command again in
+            another form: go on with what you can read, and where the verdict depends on
+            something you could not read, say so in the comment.
+
             THE COMMENT FILE: the workflow adds the `<!-- agent-triage -->` line above your
             comment and a closing line below it that says what happens next. Write neither,
             also when your earlier triage comments show them.
@@ -320,7 +328,7 @@ jobs:
           # the session (allowed_non_write_users), and acceptEdits alone then refuses the write.
           claude_args: |
             --model claude-opus-5-6
-            --max-turns 40
+            --max-turns 80
             --permission-mode acceptEdits
             --allowedTools "Skill"
             --add-dir /home/runner/.claude/plugins
